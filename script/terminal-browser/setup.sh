@@ -25,5 +25,5 @@ fi
 
 # Same telemetry opt-out as the rest of the repo.
 if [[ -x "$TB" ]]; then
-	"$TB" config set telemetry.usage off >/dev/null || warning "Could not turn off terminal-browser telemetry"
+	"$TB" config set telemetry.usage off >/dev/null || warn "Could not turn off terminal-browser telemetry"
 fi
