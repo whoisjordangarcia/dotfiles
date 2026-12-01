@@ -421,5 +421,19 @@ run_cols 40 "$WIDTH_JSON"
 expect "24 cols (tiny) — even essentials overflow → hard clamp with …"
 run_cols 24 "$WIDTH_JSON"
 
+# ─── 36. Token rate rides on line 1 ─────────────────────────────
+clear_caches
+mkdir -p /tmp/statusline-mod
+printf '{"cwd":"/tmp","speed":{"rate":42}}' >/tmp/statusline-mod/demo-speed.state
+SPEED_JSON='{"model":{"display_name":"Claude Opus 4.8 (1M context)"},"cost":{"total_cost_usd":0.42,"total_duration_ms":60000},"session_id":"demo-speed","cwd":"/tmp","context_window":{"context_window_size":200000,"used_percentage":12}}'
+header "36. Token rate (tok/s) — last on line 1, never a row of its own"
+expect '$0.42 ⋮ [meter] 12% ⋮ 42 tok/s'
+run "$SPEED_JSON"
+expect "one-line mode — tok/s is the very last segment"
+actual_prefix
+echo "$SPEED_JSON" | env -u CLAUDE_EFFORT -u TMUX TERM_PROGRAM=ghostty STATUSLINE_COLS=200 STATUSLINE_ONE_LINE=1 bash "$STATUSLINE" 2>/dev/null
+echo ""
+rm -f /tmp/statusline-mod/demo-speed.state
+
 printf '\033[0;35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n'
-printf '\033[0;32m✓ Demo complete — %d variations shown\033[0m\n\n' 29
+printf '\033[0;32m✓ Demo complete — %d variations shown\033[0m\n\n' 30

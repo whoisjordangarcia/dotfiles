@@ -712,28 +712,31 @@ assert_within_cols() {
 
 run_cols() { echo "$1" | env -u CLAUDE_EFFORT STATUSLINE_COLS="$2" bash "$STATUSLINE" 2>/dev/null; }
 
-# Moderate narrowing: line 1 sheds the cache badge (⚡) first but keeps the
-# token count + essentials, and no longer overflows.
+# Moderate narrowing (a folded phone): line 1 sheds the context meter first, keeping its %,
+# the cache badge and the token count; the meter shows only on a wide pane.
 out=$(run_cols "$INPUT_FULL" 38 | strip_ansi)
 line1=$(echo "$out" | head -1)
 assert_within_cols "line 1 fits a 38-col pane" "$line1" 38
-assert_not_contains "sheds cache badge first when narrow" "$line1" "⚡"
+assert_not_contains "sheds the context meter first when narrow" "$line1" "━"
 assert_contains "keeps token count at 38 cols" "$line1" "(140k)"
+assert_contains "keeps cache badge at 38 cols" "$line1" "⚡"
+out=$(run_cols "$INPUT_FULL" 28 | strip_ansi)
+assert_not_contains "then sheds the cache badge" "$(echo "$out" | head -1)" "⚡"
 assert_contains "keeps cost when narrow" "$line1" '$1.23'
 assert_contains "keeps context pct when narrow" "$line1" "70%"
 
 # Narrower: also sheds the token count, still within the pane.
-out=$(run_cols "$INPUT_FULL" 32 | strip_ansi)
+out=$(run_cols "$INPUT_FULL" 24 | strip_ansi)
 line1=$(echo "$out" | head -1)
-assert_within_cols "line 1 fits a 32-col pane" "$line1" 32
+assert_within_cols "line 1 fits a 24-col pane" "$line1" 24
 assert_not_contains "sheds token count when narrower" "$line1" "(140k)"
-assert_contains "keeps context pct at 32 cols" "$line1" "70%"
+assert_contains "keeps context pct at 24 cols" "$line1" "70%"
 
 # Phone-width: even the essentials don't fit, so line 1 is hard-clamped with an
 # ellipsis rather than wrapping.
-out=$(run_cols "$INPUT_FULL" 20 | strip_ansi)
+out=$(run_cols "$INPUT_FULL" 16 | strip_ansi)
 line1=$(echo "$out" | head -1)
-assert_within_cols "line 1 fits a 20-col phone pane" "$line1" 20
+assert_within_cols "line 1 fits a 16-col pane" "$line1" 16
 assert_contains "hard-clamp appends ellipsis" "$line1" "…"
 
 # Emoji-width regression: ⚠️ (>80% ctx) and ⚡ render as 2 display columns but
@@ -764,6 +767,34 @@ line3_raw=$(echo "$out_raw" | tail -1)
 assert_within_cols "line 3 node apps fit a 40-col pane" "$line3_raw" 40
 assert_contains "clamped line 3 closes the OSC 8 link" "$line3_raw" $']8;;\007'
 rm -rf "$NODE_W_CWD" "/tmp/claude-statusline-node-cache/${node_w_key}_node"
+
+printf "\n\033[0;35m━━━ Token Rate ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+
+# The mod's shared state carries tok/s; it rides on line 1 instead of a row of its own.
+mkdir -p /tmp/statusline-mod
+printf '{"cwd":"/tmp","speed":{"rate":42}}' >/tmp/statusline-mod/test-speed.state
+INPUT_SPEED='{"model":{"display_name":"Claude Opus 4.6"},"cost":{"total_cost_usd":0.10,"total_duration_ms":30000},"session_id":"test-speed","cwd":"/tmp","context_window":{"context_window_size":200000,"used_percentage":3}}'
+out=$(run_statusline_plain "$INPUT_SPEED")
+assert_contains "tok/s sits on line 1" "$(echo "$out" | head -1)" "42 tok/s"
+assert_contains "tok/s is the last segment of line 1" "$(echo "$out" | head -1 | sed 's/ *$//')" "⋮ 42 tok/s"
+assert_not_contains "tok/s has no row of its own" "$(echo "$out" | sed -n '2,$p')" "tok/s"
+out=$(echo "$INPUT_SPEED" | env -u CLAUDE_EFFORT -u TMUX TERM_PROGRAM=ghostty STATUSLINE_ONE_LINE=1 bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+assert_contains "one-line mode prints one line" "$(echo "$out" | wc -l | tr -d ' ')" "1"
+assert_contains "one-line mode ends with tok/s" "$(echo "$out" | sed 's/ *$//; s/.*⋮ //')" "42 tok/s"
+
+# A folded phone (Rex iOS, 48 cols): Claude Code indents the line 2 columns, and tok/s moves to its own
+# meter (only a wide pane shows it) rather than being clipped.
+INPUT_PHONE='{"model":{"display_name":"Claude Opus 5.5"},"cost":{"total_cost_usd":0.83,"total_duration_ms":30000},"session_id":"test-speed","cwd":"/tmp","context_window":{"context_window_size":200000,"used_percentage":8}}'
+out=$(echo "$INPUT_PHONE" | env -u CLAUDE_EFFORT -u TMUX -u STATUSLINE_COLS TERM_PROGRAM=rex COLUMNS=48 CLAUDE_EFFORT=medium bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+while IFS= read -r l; do assert_within_cols "phone line fits 48 cols after the 2-col indent" "  $l" 48; done <<<"$out"
+assert_contains "phone: tok/s shown whole" "$out" "42 tok/s"
+assert_not_contains "no ⚡ on the rate" "$out" "⚡ 42"
+assert_not_contains "phone: nothing clipped on line 1" "$(echo "$out" | head -1)" "…"
+assert_not_contains "folded phone: no context meter" "$out" "━"
+out=$(echo "$INPUT_PHONE" | env -u CLAUDE_EFFORT -u TMUX -u STATUSLINE_COLS TERM_PROGRAM=rex COLUMNS=100 STATUSLINE_ONE_LINE=1 bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+assert_contains "unfolded phone: back to one line" "$(echo "$out" | wc -l | tr -d ' ')" "1"
+assert_contains "unfolded phone: context meter is back" "$(echo "$out" | grep -cE '[━▰▱]{10}')" "1"
+rm -f /tmp/statusline-mod/test-speed.state
 
 printf "\n\033[0;35m━━━ Output Structure ━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
 

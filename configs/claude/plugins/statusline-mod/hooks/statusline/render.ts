@@ -91,13 +91,13 @@ function effortDisplay(level: string) {
   return `${ACCENT}${e}${RESET}`
 }
 
-// Its own row, so nothing after it shifts as it changes.
+// Last on line 1, so nothing after it shifts as it changes.
 function speedDisplay(s: Speed | undefined) {
   if (!s) return ''
   if (s.blocked) return `${DEL}⏸ needs you${RESET}`
-  const n = s.est !== undefined ? `~${s.est}` : s.rate
-  if (s.spin) return `${WARN}⚡ ${s.spin}${n !== undefined ? ` ${n} tok/s` : ''}${RESET}`
-  return s.rate !== undefined ? `${WARN}⚡ ${s.rate} tok/s${RESET}` : `${DIM}⚡ – tok/s${RESET}`
+  // Just the number, muted: no spinner, no ⚡, no ~ on the estimate while a reply streams.
+  const n = s.spin && s.est !== undefined ? s.est : s.rate
+  return `${DIM}${n !== undefined ? n : '–'} tok/s${RESET}`
 }
 
 function prBadge(pr: Pr, ci: string, opts: Opts) {
@@ -298,7 +298,8 @@ export function render(s: State, opts: Opts) {
   const [barColor, pctColor, warn] = pct >= 80 ? [DEL, DEL, ' ⚠️'] : pct >= 50 ? [WARN, WARN, ''] : [ACCENT, WHITE, '']
   // Padded to fixed widths so the line holds still while they change; everything after them would shift.
   const tokens = s.ctxCurrent > 0 ? ` ${DIM}(${formatTokens(s.ctxCurrent).padStart(4)})${RESET}` : ''
-  const contextBar = `${meter(pct, barColor)} ${pctColor}${String(pct).padStart(3)}%${RESET}`
+  const pctText = `${pctColor}${String(pct).padStart(3)}%${RESET}`
+  const contextBar = `${meter(pct, barColor)} ${pctText}`
   let cache = ''
   if (s.ctxCurrent > 0 && s.ctxCacheRead > 0) {
     const cachePct = Math.floor((s.ctxCacheRead * 100) / s.ctxCurrent)
@@ -306,14 +307,15 @@ export function render(s: State, opts: Opts) {
   }
   const speed = speedDisplay(s.speed)
 
-  // Optional segments shed on a narrow pane: cache %, then token count.
-  const line1 = (incTok: boolean, incCache: boolean) => {
-    let l = `${WHITE}${`$${s.cost.toFixed(2)}`.padStart(6)}${RESET}`
+  // Optional segments shed on a narrow pane (a folded phone): the meter (the % stays), cache %, then token count.
+  const line1 = (incTok: boolean, incCache: boolean, incSpeed = true, incBar = true) => {
+    let l = `${WHITE}$${s.cost.toFixed(2)}${RESET}`
     if (modelSegment) l = `${modelSegment}${SEP}${l}`
-    l += `${SEP}${contextBar}`
+    l += `${SEP}${incBar ? contextBar : pctText.replace(/^(\x1b\[[0-9;]*m) +/, '$1')}`
     if (incTok) l += tokens
     l += warn
     if (incCache) l += cache
+    if (incSpeed && speed) l += SEP + speed
     return l
   }
 
@@ -321,24 +323,35 @@ export function render(s: State, opts: Opts) {
   const l3 = line3(s, opts)
 
   if (opts.oneLine) {
-    let one = line1(true, true)
+    let one = line1(true, true, false)
     if (l2) one += SEP + l2
     if (l3) one += SEP + l3
+    if (speed) one += SEP + speed
     // Too wide falls back to multi-line: a clipped one-liner is worse than two short lines.
-    if (!(opts.cols > 0 && visibleWidth(one) > opts.cols)) return [one, speed].filter(Boolean).map(l => `${l}\n`).join('')
+    if (!(opts.cols > 0 && visibleWidth(one) > opts.cols)) return `${one}\n`
   }
 
   let l1 = line1(true, true)
   let f2 = l2
   let f3 = l3
+  // A live readout clipped to "⚡ ⠼ …" is useless: on a pane too narrow for it (a folded phone) it gets a
+  // row of its own, after the cheaper segments are shed.
+  let speedRow = ''
   if (opts.cols > 0) {
-    for (const [tok, cache_] of [[true, true], [true, false], [false, false]] as const) {
-      l1 = line1(tok, cache_)
-      if (visibleWidth(l1) <= opts.cols) break
+    const shed = (incSpeed: boolean) => {
+      for (const [tok, cache_, bar] of [[true, true, true], [true, true, false], [true, false, false], [false, false, false]] as const) {
+        l1 = line1(tok, cache_, incSpeed, bar)
+        if (visibleWidth(l1) <= opts.cols) return true
+      }
+      return false
+    }
+    if (!shed(true) && speed) {
+      shed(false)
+      speedRow = fitLine(speed, opts.cols)
     }
     l1 = fitLine(l1, opts.cols)
     if (f2) f2 = fitLine(f2, opts.cols)
     if (f3) f3 = fitLine(f3, opts.cols)
   }
-  return [l1, speed, f2, f3].filter(Boolean).map(l => `${l}\n`).join('')
+  return [l1, speedRow, f2, f3].filter(Boolean).map(l => `${l}\n`).join('')
 }

@@ -138,8 +138,10 @@ if (osc8 === undefined) {
   osc8 = osc8Supported(process.env, client)
 }
 
-// Claude Code sets COLUMNS to the terminal width for each run; STATUSLINE_COLS overrides.
-const cols = Number(process.env.STATUSLINE_COLS || process.env.COLUMNS || 0) || 0
+// Claude Code sets COLUMNS to the terminal width for each run, so a folding phone reflows on the next tick.
+// It draws the line indented 2 columns, which the fit leaves room for. STATUSLINE_COLS is the line's own budget.
+const termCols = Number(process.env.COLUMNS || 0) || 0
+const cols = Number(process.env.STATUSLINE_COLS || 0) || (termCols > 2 ? termCols - 2 : termCols)
 
 process.stdout.write(
   render(state, {
