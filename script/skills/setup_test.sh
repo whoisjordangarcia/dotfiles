@@ -31,9 +31,9 @@ seed_home
 run_setup work
 echo "✓ setup.sh runs to completion (portable find)"
 
-[ -f "$TEST_HOME/.agents/skills/nest-linear-beta/SKILL.md" ] || fail "nest-linear-beta not copied in work mode"
+[ -f "$TEST_HOME/.agents/skills/nest-mui/SKILL.md" ] || fail "nest-mui not copied in work mode"
 for farm in "${FARMS[@]}"; do
-	[ -f "$TEST_HOME/$farm/nest-linear-beta/SKILL.md" ] || fail "$farm/nest-linear-beta not linked in work mode"
+	[ -f "$TEST_HOME/$farm/nest-mui/SKILL.md" ] || fail "$farm/nest-mui not linked in work mode"
 done
 [ -e "$TEST_HOME/.agents/skills/win11-vm" ] && fail "personal-only win11-vm synced in work mode"
 [ -L "$TEST_HOME/.claude/skills/win11-vm" ] && fail "personal-only win11-vm linked in work mode"
@@ -45,9 +45,9 @@ echo "✓ work mode syncs nest-* skills into every farm; personal-only skills sk
 echo "✓ prune removes dangling links only; real dirs and external links survive"
 
 run_setup personal
-[ -e "$TEST_HOME/.agents/skills/nest-linear-beta" ] && fail "nest-linear-beta kept in personal mode"
+[ -e "$TEST_HOME/.agents/skills/nest-mui" ] && fail "nest-mui kept in personal mode"
 for farm in "${FARMS[@]}"; do
-	[ -L "$TEST_HOME/$farm/nest-linear-beta" ] && fail "$farm/nest-linear-beta link kept in personal mode"
+	[ -L "$TEST_HOME/$farm/nest-mui" ] && fail "$farm/nest-mui link kept in personal mode"
 done
 [ -f "$TEST_HOME/.claude/skills/win11-vm/SKILL.md" ] || fail "win11-vm missing in personal mode"
 echo "✓ switching to personal removes nest-* skills; personal-only skills synced"
