@@ -9,10 +9,16 @@ local style = require("items.widgets.popup_style")
 -- provider measures the link that's actually carrying traffic.
 local net_iface = "en0"
 
+-- Off for now: the up/down throughput stack beside the signal. Flip to bring it (and its provider) back.
+local SHOW_THROUGHPUT = false
+
 sbar.exec("route -n get default 2>/dev/null | awk '/interface:/{print $2}'", function(iface)
 	iface = (iface or ""):match("^%s*(.-)%s*$")
 	if iface ~= "" then
 		net_iface = iface
+	end
+	if not SHOW_THROUGHPUT then
+		return
 	end
 	sbar.exec(
 		"killall network_load >/dev/null 2>&1; "
@@ -36,6 +42,7 @@ local last_ssid = ""
 
 local wifi_up = sbar.add("item", "widgets.wifi1", {
 	position = "right",
+	drawing = SHOW_THROUGHPUT,
 	padding_left = -5,
 	width = 0,
 	icon = {
@@ -60,6 +67,7 @@ local wifi_up = sbar.add("item", "widgets.wifi1", {
 
 local wifi_down = sbar.add("item", "widgets.wifi2", {
 	position = "right",
+	drawing = SHOW_THROUGHPUT,
 	padding_left = -5,
 	icon = {
 		padding_right = 0,

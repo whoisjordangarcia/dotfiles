@@ -1,5 +1,8 @@
 #!/usr/bin/env lua
 
+-- First, before the slow startup that opens the window for overlapping reloads. $PPID is this lua process.
+os.execute('"$CONFIG_DIR/helpers/kill_stale_configs.sh" $PPID')
+
 -- Load the sketchybar-package and prepare the helper binaries
 require("helpers")
 require("init")

@@ -32,8 +32,8 @@ local POWER_QUERY = 'p=$(ioreg -arn AppleSmartBattery -w0); '
 	.. [[printf '%s' "$p" | plutil -extract 0.InstantAmperage raw -o - - 2>/dev/null; ]]
 	.. [[printf '%s' "$p" | plutil -extract 0.Voltage raw -o - - 2>/dev/null]]
 
--- ponytail: battery flow (draw when discharging, charge rate on AC), not total
--- SoC package power — that needs `sudo powermetrics`, unusable from the bar.
+-- ponytail: battery drain while discharging, not total SoC package power —
+-- that needs `sudo powermetrics`, unusable from the bar.
 local power = sbar.add("item", "widgets.battery.power", {
 	position = "right",
 	icon = { drawing = false },
@@ -60,13 +60,11 @@ power:subscribe({ "routine", "power_source_change", "system_woke" }, function()
 		end
 
 		local amps = tonumber(milliamps)
-		local watts = string.format("%.1fW", math.abs(amps) * tonumber(millivolts) / 1e6)
+		local watts = string.format("%.0fW", math.abs(amps) * tonumber(millivolts) / 1e6)
+		-- Positive current is charging: the reading is only shown for drain on battery.
 		power:set({
-			drawing = watts ~= "0.0W",
-			label = {
-				string = watts,
-				color = amps > 0 and colors.green or colors.chrome.label,
-			},
+			drawing = amps <= 0 and watts ~= "0W",
+			label = { string = watts },
 		})
 	end)
 end)

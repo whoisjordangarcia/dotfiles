@@ -5,11 +5,13 @@ local style = require("items.widgets.popup_style")
 
 local STATS = "python3 $HOME/dev/dotfiles/configs/ai-stats/ai_stats.py --json 2>/dev/null"
 
-local METER_SEGMENTS = 5
+local METER_SEGMENTS = 10
 
+-- GohuFont 14 has █ and ░, not ▰▱. The parallelograms draw as the missing-glyph
+-- box, so every reading looked completely filled, including a real 100%.
 local function meter(pct)
-	local filled = math.floor(math.min(pct, 100) / 100 * METER_SEGMENTS + 0.5)
-	return string.rep("▰", filled) .. string.rep("▱", METER_SEGMENTS - filled)
+	local filled = math.min(METER_SEGMENTS, math.floor(math.min(pct, 100) / 100 * METER_SEGMENTS + 0.5))
+	return string.rep("█", filled) .. string.rep("░", METER_SEGMENTS - filled)
 end
 
 -- Centred, except with a notched laptop display active, where the centre is
@@ -119,9 +121,12 @@ local function render_week(stats)
 	local seven_day = (type(stats.limits) == "table" and stats.limits or {}).seven_day
 	local cost = cost_text(stats)
 	if type(seven_day) == "table" and type(seven_day.used_percentage) == "number" then
+		-- A sample-log fill is not a live window, so it keeps the meter without the red/yellow alert.
+		local color = (seven_day.stale == 1 or seven_day.stale == true) and colors.with_alpha(colors.text, 0.55)
+			or limit_color(seven_day.used_percentage)
 		week:set({ label = {
 			string = string.format("7d %s %.0f%% · %s", meter(seven_day.used_percentage), seven_day.used_percentage, cost),
-			color = limit_color(seven_day.used_percentage),
+			color = color,
 		} })
 	else
 		week:set({ label = { string = cost, color = colors.with_alpha(colors.text, 0.3) } })

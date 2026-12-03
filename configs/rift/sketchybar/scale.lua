@@ -13,15 +13,20 @@ local M = {}
 -- which keeps every font and icon at its native size: crisp, no rounding).
 local BASE_HEIGHT = 30
 
--- Runs helpers/menubar_swap with a query flag and returns its output as a number.
-function M.query(flag)
+local function run(flag)
 	local dir = os.getenv("CONFIG_DIR") or (os.getenv("HOME") .. "/.config/sketchybar")
 	local f = io.popen('"' .. dir .. '/helpers/menubar_swap/bin/menubar_swap" ' .. flag .. " 2>/dev/null")
-	local n = f and tonumber(f:read("*a"))
-	if f then
-		f:close()
+	if not f then
+		return ""
 	end
-	return n
+	local out = f:read("*a") or ""
+	f:close()
+	return out
+end
+
+-- Runs helpers/menubar_swap with a query flag and returns its output as a number.
+function M.query(flag)
+	return tonumber(run(flag))
 end
 
 M.scale = tonumber(os.getenv("SKETCHYBAR_SCALE")) or (M.query("--height") or BASE_HEIGHT) / BASE_HEIGHT
@@ -29,6 +34,11 @@ M.scale = tonumber(os.getenv("SKETCHYBAR_SCALE")) or (M.query("--height") or BAS
 -- Query at load, before any sbar.exec provider exists: SbarLua ignores SIGCHLD,
 -- so a later pclose can block until every child (cpu_load never) exits.
 M.notch = M.query("--notch") == 1
+-- Display UUID (as rift keys per_display) -> notch strip height, for each notched display.
+M.insets = {}
+for uuid, inset in run("--insets"):gmatch("(%S+) (%d+)") do
+	M.insets[uuid] = tonumber(inset)
+end
 
 -- Extra multiplier for font sizes (`size`) only, on top of `scale`: matching the
 -- menu bar's height leaves the themes' 11-13px text too small to read.
