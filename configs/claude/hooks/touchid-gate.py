@@ -38,12 +38,16 @@ PROMPT_TIMEOUT_SECS = 90
 
 # Gates that auto mode's own classifier covers with a named block rule ("Git
 # Destructive", "Irreversible Local Destruction"), and judges with context the
-# regex lacks — whose branch, whether the agent created the path. Plain curl is
-# the same trade: the classifier tells a local review-session call from an
-# exfiltration, and curl-ask-nonlocal.py already goes quiet in auto for that
-# reason; an "ask" here outranked it. Secrets, prod and `curl | sh` stay gated:
-# there the point is proving a human approved it.
-AUTO_MODE_DEFERS = {"git force push", "recursive delete of home/root path", "curl (network call)"}
+# regex lacks — whose branch, whether the agent created the path. Secrets, prod
+# and `curl | sh` stay gated: there the point is proving a human approved it.
+AUTO_MODE_DEFERS = {"git force push", "recursive delete of home/root path"}
+
+# Plain curl belongs to curl-ask-nonlocal.py in every mode: it allows a plain
+# loopback call, asks for any other host, and goes quiet in auto so the
+# classifier judges it. An "ask" here outranked its "allow" (ask beats allow),
+# so even `curl localhost:3000` prompted outside auto. The pattern stays in
+# gate_patterns.py because the codex hook still uses it.
+CLAUDE_DEFERS = {"curl (network call)"}
 
 
 def force_push_preview(cwd: str) -> str:
@@ -122,6 +126,8 @@ def main() -> None:
         sys.exit(0)  # no opinion — normal permission flow
     matched, mode = hit
 
+    if matched in CLAUDE_DEFERS:
+        sys.exit(0)
     if matched in AUTO_MODE_DEFERS and data.get("permission_mode") == "auto":
         sys.exit(0)
 
