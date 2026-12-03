@@ -10,7 +10,7 @@ if (( $+commands[sfw] )); then
 fi
 
 # Overrides the shared `cy` (= `ca`) to start in auto mode: the prod autoMode rules in settings.work.json only apply in auto mode.
-alias cy="CLAUDE_CODE_NO_FLICKER=1 claude --permission-mode auto"
+alias cy="claude --permission-mode auto"
 
 #export NEST_WT_EDITOR="zed"
 export NEST_REPO_ROOT="$HOME/projects/nest"
