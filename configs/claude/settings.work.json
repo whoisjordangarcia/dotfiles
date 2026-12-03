@@ -256,7 +256,7 @@
   "statusLine": {
     "type": "command",
     "command": "STATUSLINE_ONE_LINE=1 ~/.claude/statusline.sh",
-    "refreshInterval": 1,
+    "refreshInterval": 2,
     "padding": 0
   },
   "enabledPlugins": {
@@ -276,7 +276,6 @@
     "nest-grill-with-docs@nest-genomics-skills": true,
     "nest-grilling@nest-genomics-skills": true,
     "nest-lean-pr@nest-genomics-skills": true,
-    "nest-linear@nest-genomics-skills": true,
     "nest-portal-sign-in@nest-genomics-skills": true,
     "nest-preview-host@nest-genomics-skills": true,
     "nest-react-best-practices@nest-genomics-skills": true,
@@ -362,14 +361,6 @@
   },
   "cleanupPeriodDays": 90,
   "maxProseWidth": 100,
-  "footerLinksRegexes": [
-    {
-      "type": "regex",
-      "pattern": "\\b(?<key>NES-\\d+)\\b",
-      "url": "https://linear.app/nest-genomics/issue/{key}",
-      "label": "{key}"
-    }
-  ],
   "autoMode": {
     "soft_deny": [
       "$defaults",
