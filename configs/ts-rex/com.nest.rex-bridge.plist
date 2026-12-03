@@ -12,6 +12,7 @@
         <string>proxmox-rex.kudu-opah.ts.net</string>
         <string>macmini-rex.kudu-opah.ts.net</string>
         <string>terminal-code-rex.kudu-opah.ts.net</string>
+        <string>omarchy-rex.kudu-opah.ts.net</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
