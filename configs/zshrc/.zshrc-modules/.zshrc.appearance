@@ -3,8 +3,8 @@
 # ==============================================================================
 # tmux panes get minimal fastfetch every time (it's ~30ms); non-tmux terminals
 # get the full fastfetch once per day, minimal fastfetch after that. In work mode
-# the minimal logo is a compact NEST GENOMICS banner. _mini_greeting is the
-# fallback only when fastfetch isn't installed.
+# both animate in the Nest logo. _mini_greeting is the fallback only when
+# fastfetch isn't installed.
 
 # No greeting for non-terminal interactive command shells, e.g. `zsh -i -c`.
 [[ -t 1 && "$TERM" != "dumb" ]] || return 0
@@ -35,13 +35,35 @@ _mini_greeting() {
   print -P ""
 }
 
-# Minimal fastfetch greeting. Work mode uses config-nest.jsonc, which stacks the
-# NEST GENOMICS logo above the system info; personal mode uses the generic
-# side-by-side minimal config with the small OS logo.
+# Plays the Nest logo's entrance animation and leaves the cursor on the logo's
+# first row: the fastfetch call that follows must redraw logo-nest.txt over it.
+_nest_logo_intro() {
+  local frames=~/.config/fastfetch/logo-nest.frames
+  [[ -r $frames ]] || return 0
+  # .frames: line 1 is the row count per frame; each frame's last row is the tagline.
+  local -a lines=("${(@f)$(<$frames)}")
+  local rows=$lines[1] i
+  zmodload zsh/zselect
+  print -n '\e[?25l'
+  {
+    for (( i = 2; i <= $#lines; i += rows )); do
+      # Bold, because fastfetch draws the logo bold and the last frame must match it.
+      print -r -- $'\e[1;38;2;231;87;50m'"${(F)lines[i,i+rows-2]}"
+      print -r -- $'\e[0;38;2;197;62;32m'"${lines[i+rows-1]}"$'\e[0m'
+      zselect -t 4
+      print -n "\e[${rows}A"
+    done
+  } always {
+    print -n '\e[?25h'
+  }
+}
+
+# Minimal fastfetch greeting: the Nest logo in work mode, the small OS logo otherwise.
 _ff_mini() {
   # One blank line above; the line below comes from starship's add_newline.
   print ""
   if [[ -f ~/.zshrc-work-mode ]]; then
+    _nest_logo_intro
     fastfetch --config ~/.config/fastfetch/config-nest.jsonc
   else
     fastfetch --config ~/.config/fastfetch/config-minimal.jsonc
@@ -56,7 +78,14 @@ if command -v fastfetch &>/dev/null; then
     _today=$(date '+%Y%m%d')
     _sentinel="${TMPDIR:-/tmp}/.fastfetch-${USER}-${_today}"
     if [[ ! -f "$_sentinel" ]]; then
-      fastfetch
+      if [[ -f ~/.zshrc-work-mode ]]; then
+        print ""
+        _nest_logo_intro
+        fastfetch --logo-type file --logo "$HOME/.config/fastfetch/logo-nest.txt" --logo-padding-top 0 \
+          --logo-color-1 '38;2;231;87;50' --logo-color-2 '38;2;197;62;32'
+      else
+        fastfetch
+      fi
       : > "$_sentinel"
     else
       _ff_mini
