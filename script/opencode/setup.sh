@@ -21,21 +21,13 @@ if ! command -v npm &>/dev/null; then
 	fail "npm not found — skipping opencode install. Run the node setup script first, then re-run this script."
 fi
 
-# OpenCode 2 (bin: `opencode2`) is the default install. It is a different
-# distribution channel from v1 — NOT a flag on the old curl installer, which
-# only ever ships v1 (bin: `opencode`) into ~/.opencode/bin.
-#
-# The `@next` tag is load-bearing, never drop it: `@opencode-ai/cli@latest`
-# resolves to 1.18.15 whose only bin is `lildax`, an unrelated program. A bare
-# `npm i -g @opencode-ai/cli` therefore installs the wrong thing and still exits
-# 0, leaving no `opencode2` on PATH and no error to explain why.
-#
-# Unconditional, like the codex component: `next` is a moving prerelease, and a
-# `command -v opencode2` guard would freeze each machine on whatever build it
-# first saw — the opposite of tracking the channel.
-info "Installing OpenCode 2 (@opencode-ai/cli@next)..."
-npm i -g @opencode-ai/cli@next -f
-success "OpenCode 2 installed: $(opencode2 --version 2>/dev/null || echo unknown)"
+# The v2 installer, not opencode.ai/install: that one and npm's `opencode-ai` still ship v1, and
+# GitHub's "latest" release is the v1 line. Unconditional so each run moves to the newest v2; the
+# installer skips the download when it is already current. --no-modify-path: .zshrc.paths already
+# puts ~/.opencode/bin on PATH.
+info "Installing OpenCode (latest v2)..."
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+success "OpenCode installed: $("$HOME/.opencode/bin/opencode" --version 2>/dev/null || echo unknown)"
 
 # `browse` MCP CLI, referenced by mcp.servers.browse in opencode.json. Only the CLI is installed here;
 # the browser extension is added by hand from the Chrome Web Store, then paired with `browse install`.
