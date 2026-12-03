@@ -96,16 +96,40 @@ export async function collectBaseRef(io: Io, cwd: string, branch: string) {
 }
 
 export async function collectPr(io: Io, cwd: string, branch: string): Promise<Pr> {
-  const json = await out(io, ['gh', 'pr', 'view', branch, '--json', 'url,state,isDraft,reviewDecision,latestReviews'], cwd)
+  const json = await out(io, ['gh', 'pr', 'view', branch, '--json', 'url,title,state,isDraft,reviewDecision,latestReviews,mergeable,baseRefName,createdAt'], cwd)
   try {
     const p = JSON.parse(json)
     // reviewDecision is empty unless branch protection requires reviews, so fall back to each reviewer's latest.
     const states: string[] = (p.latestReviews ?? []).map((r: { state?: string }) => r.state ?? '')
     const review =
       p.reviewDecision || (states.includes('CHANGES_REQUESTED') ? 'CHANGES_REQUESTED' : states.includes('APPROVED') ? 'APPROVED' : '')
-    return { url: p.url ?? '', state: p.state ?? '', draft: p.isDraft === true, review }
+    // mergeable is UNKNOWN while GitHub recomputes it after a push; only CONFLICTING counts.
+    return {
+      url: p.url ?? '', title: p.title ?? '', state: p.state ?? '', draft: p.isDraft === true, review,
+      conflict: p.mergeable === 'CONFLICTING', base: p.baseRefName ?? '', createdAt: p.createdAt ?? '',
+      ...(p.state === 'OPEN' ? await collectPrComments(io, cwd, p.url ?? '') : {}),
+    }
   } catch {
     return { url: '', state: '', draft: false, review: '' }
+  }
+}
+
+// Review threads' resolution isn't in `gh pr view`'s fields, so GraphQL; the last 100 of each is plenty.
+const PR_COMMENTS = `query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
+  reviewThreads(last: 100) { nodes { isResolved } } comments(last: 100) { nodes { author { __typename } } } } } }`
+
+async function collectPrComments(io: Io, cwd: string, url: string): Promise<{ unresolved?: number; comments?: number }> {
+  const m = url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/([0-9]+)$/)
+  if (!m) return {}
+  const json = await out(io, ['gh', 'api', 'graphql', '-f', `query=${PR_COMMENTS}`, '-f', `o=${m[1]}`, '-f', `r=${m[2]}`, '-F', `n=${m[3]}`], cwd)
+  try {
+    const pr = JSON.parse(json).data.repository.pullRequest
+    return {
+      unresolved: pr.reviewThreads.nodes.filter((t: { isResolved: boolean }) => !t.isResolved).length,
+      comments: pr.comments.nodes.filter((c: { author?: { __typename?: string } }) => c.author?.__typename !== 'Bot').length,
+    }
+  } catch {
+    return {}
   }
 }
 
@@ -203,9 +227,7 @@ export function nodeAppsIn(listeners: Listener[], cwd: string) {
     })
 }
 
-// A set-up checkout (node_modules present) lists every app it holds, running or not, so a down one shows;
-// anywhere else only what is running. Running apps the list doesn't know follow, as found. Nothing
-// running at all means no rows.
+// Only running apps: a set-up checkout's known apps first, in KNOWN_APPS order, then running ones the list doesn't know.
 export async function appRows(io: Io, cwd: string, running: string[]): Promise<Apps> {
   const ports = new Map(running.map(e => [e.slice(0, e.lastIndexOf(':')), e.slice(e.lastIndexOf(':') + 1)]))
   const rows: Apps = []
@@ -215,5 +237,5 @@ export async function appRows(io: Io, cwd: string, running: string[]): Promise<A
     }
   }
   for (const [name, port] of ports) if (!rows.some(r => r.name === name)) rows.push({ name, port })
-  return rows.some(r => r.port) ? rows : []
+  return rows.filter(r => r.port)
 }

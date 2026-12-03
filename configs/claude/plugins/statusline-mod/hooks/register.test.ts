@@ -1,4 +1,5 @@
 import { test, expect, mock } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 test('writes the collected state at session start', async ($, on) => {
   mock.clock(on)
@@ -23,7 +24,7 @@ test('writes the collected state at session start', async ($, on) => {
   expect(state()).toEqual({ cwd: '/work/notes', baseRef: '', ci: '', nodeApps: [], speed: {}, osc8: false })
 })
 
-test('draws a set-up checkout\'s apps above the prompt: running as links, unmapped ones to localhost, the rest down, a nested worktree\'s not at all', async ($, on) => {
+test('draws a set-up checkout\'s apps above the prompt: running as buttons, unmapped ones to localhost, down ones and a nested worktree\'s not at all', async ($, on) => {
   mock.clock(on)
   const cwd = '/work/nest'
   on('session.start', () => ({ cwd }) as never)
@@ -57,11 +58,11 @@ test('draws a set-up checkout\'s apps above the prompt: running as links, unmapp
 
   const json = JSON.stringify(tree)
   expect(json).toContain('yoda')
-  expect(json).toContain('"href":"https://dev.yoda.nestgenomics.com:3113"')
+  expect(json).toContain('https://dev.yoda.nestgenomics.com:3113')
   expect(json).not.toContain('47123')
-  expect(json).toContain('client-api')
-  expect(json).toContain('down')
-  expect(json).toContain('"href":"http://localhost:6006"')
+  expect(json).not.toContain('client-api')
+  expect(json).not.toContain('down')
+  expect(json).toContain('http://localhost:6006')
 })
 
 test('draws nothing above the prompt while every app in a set-up checkout is down', async ($, on) => {
@@ -115,7 +116,245 @@ test('takes the node servers from another session\'s fresh scan instead of runni
     props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 120 },
   } as never)
 
-  expect(JSON.stringify(tree)).toContain('"href":"https://dev.yoda.nestgenomics.com:3113"')
+  expect(JSON.stringify(tree)).toContain('https://dev.yoda.nestgenomics.com:3113')
   expect(ran).not.toContain('lsof')
   expect(ran).not.toContain('ps')
+})
+
+const PR_URL = 'https://github.com/acme/app/pull/5186'
+
+/** A git checkout on `branch` whose PR `gh` reports as `pr`, with `checks` and GraphQL's `graphql`; every `open` it is asked to run lands in `opened`. */
+function prCheckout(on: Parameters<TestBody>[1], pr: object, checks: object[] = [], branch = 'feat/x', graphql: object = {}) {
+  const cwd = '/work/app'
+  const opened: string[] = []
+  on('session.start', () => ({ cwd }) as never)
+  on('session.id', () => ({ value: 'sid' }) as never)
+  on('session.cwd', () => ({ value: cwd }) as never)
+  on('env.get', () => ({ value: undefined }) as never)
+  on('fs.write', () => ({ value: undefined }) as never)
+  on('fs.read', () => { throw new Error('ENOENT') })
+  on('fs.exists', (_$, e) => ({ value: (e as { path: string }).path === `${cwd}/.git` }) as never)
+  on('process.run', (_$, e) => {
+    const argv = (e as { argv: string[] }).argv
+    const stdout =
+      argv.includes('--show-current') ? `${branch}\n`
+      : argv[0] === 'gh' && argv[2] === 'view' ? JSON.stringify({ url: PR_URL, title: 'Choose the default clinic', latestReviews: [], ...pr })
+      : argv[0] === 'gh' && argv[2] === 'checks' ? JSON.stringify(checks)
+      : argv[0] === 'gh' && argv[1] === 'api' ? JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] }, comments: { nodes: [] }, ...graphql } } } })
+      : ''
+    if (argv[0] === 'open') opened.push(argv[1]!)
+    return { value: { exitCode: stdout ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  on('ui.render', { component: 'AbovePrompt' }, () => ({ type: 'Text', children: [] }) as never)
+  return { cwd, opened }
+}
+
+const band = ($: Parameters<TestBody>[0]) =>
+  $.ui.render({
+    surface: 'terminal', component: 'AbovePrompt', requestId: 'r',
+    props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 120 },
+  } as never)
+
+for (const [name, pr, icon, color, label] of [
+  ['a draft', { state: 'OPEN', isDraft: true }, '\u{F4DD}', '"dimColor":true', ''],
+  ['an open', { state: 'OPEN', isDraft: false }, '\u{F407}', '"color":"success"', ''],
+  ['an approved', { state: 'OPEN', isDraft: false, reviewDecision: 'APPROVED' }, '\u{F407}', '"color":"success"', 'approved'],
+  ['a merged', { state: 'MERGED', isDraft: false }, '\u{F419}', '"color":"merged"', ''],
+  ['a closed', { state: 'CLOSED', isDraft: false }, '\u{F4DC}', '"color":"error"', ''],
+] as const) {
+  test(`draws ${name} PR above the prompt by its icon and colour${label ? `, "${label}" beside it` : ', no state label'}; its number and title link to the PR`, async ($, on) => {
+    mock.clock(on)
+    const { cwd } = prCheckout(on, pr)
+    await $.session.start({ cwd } as never)
+    const tree = await band($)
+    const json = JSON.stringify(tree)
+    expect(json).toContain('#5186')
+    expect(json).toContain('"Choose the default clinic"')
+    expect(json).toContain(`{"type":"Text","props":{${color}},"children":["${icon} "]}`)
+    for (const word of ['open', 'draft', 'merged', 'closed']) expect(json).not.toContain(`"children":["${word}"]`)
+    if (label) expect(json).toContain(`"${label}"`)
+    expect(json.split(`"href":"${PR_URL}"`).length - 1).toBe(2)
+  })
+}
+
+test('draws an open PR\'s CI beside it, and a press opens its checks', async ($, on) => {
+  mock.clock(on)
+  const { cwd, opened } = prCheckout(on, { state: 'OPEN', isDraft: false }, [{ name: 'ci', bucket: 'fail' }])
+  await $.session.start({ cwd } as never)
+  expect(JSON.stringify(await band($))).toContain('✗ CI')
+  await $.ui.press({ plugin: 'statusline-mod', key: 'ci' } as never)
+  expect(opened).toEqual([`${PR_URL}/checks`])
+})
+
+test('draws a running app as one press that opens its URL, never a Link that repeats it', async ($, on) => {
+  mock.clock(on)
+  const cwd = '/work/nest'
+  const opened: string[] = []
+  on('session.start', () => ({ cwd }) as never)
+  on('session.id', () => ({ value: 'sid' }) as never)
+  on('session.cwd', () => ({ value: cwd }) as never)
+  on('env.get', () => ({ value: undefined }) as never)
+  on('fs.write', () => ({ value: undefined }) as never)
+  on('fs.read', (_$, e) => {
+    if (!(e as { path: string }).path.endsWith('/listeners.json')) throw new Error('ENOENT')
+    return { value: JSON.stringify({ at: 0, value: [{ port: '3113', args: `node ${cwd}/apps/frontend/yoda/dev.server.js`, cwd: `${cwd}/apps/frontend/yoda` }] }) } as never
+  })
+  const present = ['package.json', 'node_modules', 'apps/frontend/yoda']
+  on('fs.exists', (_$, e) => ({ value: present.some(p => (e as { path: string }).path === `${cwd}/${p}`) }) as never)
+  on('process.run', (_$, e) => {
+    const argv = (e as { argv: string[] }).argv
+    if (argv[0] === 'open') opened.push(argv[1]!)
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  on('ui.render', { component: 'AbovePrompt' }, () => ({ type: 'Text', children: [] }) as never)
+
+  await $.session.start({ cwd } as never)
+  const json = JSON.stringify(await band($))
+  expect(json).not.toContain('"Link"')
+  expect(json.split('https://dev.yoda.nestgenomics.com:3113').length - 1).toBe(1)
+  await $.ui.press({ plugin: 'statusline-mod', key: 'app:yoda' } as never)
+  expect(opened).toEqual(['https://dev.yoda.nestgenomics.com:3113'])
+})
+
+test('draws a folded phone\'s apps as names alone, no port or URL, and a press still opens the URL', async ($, on) => {
+  mock.clock(on)
+  const cwd = '/work/nest'
+  const opened: string[] = []
+  on('session.start', () => ({ cwd }) as never)
+  on('session.id', () => ({ value: 'sid' }) as never)
+  on('session.cwd', () => ({ value: cwd }) as never)
+  on('env.get', () => ({ value: undefined }) as never)
+  on('fs.write', () => ({ value: undefined }) as never)
+  on('fs.read', (_$, e) => {
+    if (!(e as { path: string }).path.endsWith('/listeners.json')) throw new Error('ENOENT')
+    return { value: JSON.stringify({ at: 0, value: [{ port: '3113', args: `node ${cwd}/apps/frontend/yoda/dev.server.js`, cwd: `${cwd}/apps/frontend/yoda` }] }) } as never
+  })
+  const present = ['package.json', 'node_modules', 'apps/frontend/yoda']
+  on('fs.exists', (_$, e) => ({ value: present.some(p => (e as { path: string }).path === `${cwd}/${p}`) }) as never)
+  on('process.run', (_$, e) => {
+    const argv = (e as { argv: string[] }).argv
+    if (argv[0] === 'open') opened.push(argv[1]!)
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  on('ui.render', { component: 'AbovePrompt' }, () => ({ type: 'Text', children: [] }) as never)
+
+  await $.session.start({ cwd } as never)
+  const json = JSON.stringify(await $.ui.render({
+    surface: 'terminal', component: 'AbovePrompt', requestId: 'r',
+    props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 46 },
+  } as never))
+  expect(json).toContain('"yoda"')
+  expect(json).not.toContain('3113"')
+  expect(json).not.toContain('"https://dev.yoda.nestgenomics.com:3113"')
+  await $.ui.press({ plugin: 'statusline-mod', key: 'app:yoda' } as never)
+  expect(opened).toEqual(['https://dev.yoda.nestgenomics.com:3113'])
+})
+
+for (const [columns, max] of [[120, 50], [40, 32]] as const) {
+  test(`cuts a long PR title to ${max} characters at ${columns} columns`, async ($, on) => {
+    mock.clock(on)
+    const { cwd } = prCheckout(on, { state: 'OPEN', isDraft: false, title: 'x'.repeat(200) })
+    await $.session.start({ cwd } as never)
+    const tree = await $.ui.render({
+      surface: 'terminal', component: 'AbovePrompt', requestId: 'r',
+      props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: columns },
+    } as never)
+    const title = JSON.stringify(tree).match(/"(x+…)"/)?.[1] ?? ''
+    expect(title.length).toBe(max)
+  })
+}
+
+test('leads with the Linear ticket from a conventional PR title, linked to the issue, and drops the prefix', async ($, on) => {
+  mock.clock(on)
+  const { cwd } = prCheckout(on, { state: 'OPEN', isDraft: false, title: 'feat(NES-1234): Choose the default clinic' })
+  await $.session.start({ cwd } as never)
+  const json = JSON.stringify(await band($))
+  expect(json).toContain('"NES-1234"')
+  expect(json).toContain('"href":"https://linear.app/nest-genomics/issue/NES-1234"')
+  expect(json).toContain(`"href":"${PR_URL}"`)
+  expect(json).toContain('"Choose the default clinic"')
+  expect(json).not.toContain('feat(')
+  expect(json).not.toContain('#5186')
+})
+
+test('moves an open PR\'s status, CI and comments to a second line on a folded phone, and keeps them whole', async ($, on) => {
+  mock.clock(on)
+  const { cwd } = prCheckout(
+    on,
+    { state: 'OPEN', isDraft: false, reviewDecision: 'APPROVED', title: 'feat(NES-1234): Choose the default clinic for every new patient' },
+    [{ name: 'ci', bucket: 'pass' }],
+    'feat/x',
+    { reviewThreads: { nodes: [{ isResolved: false }] } },
+  )
+  await $.session.start({ cwd } as never)
+  const render = (bodyColumns: number) =>
+    $.ui.render({ surface: 'terminal', component: 'AbovePrompt', requestId: 'r', props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns } } as never)
+  const rows = (tree: unknown) => ((tree as { children: { children: unknown[] }[] }).children[0]!.children).filter(Boolean)
+  const phone = await render(46)
+  expect(rows(phone).length).toBe(2)
+  const [line1, line2] = rows(phone).map(r => JSON.stringify(r))
+  expect(line1).toContain('NES-1234')
+  expect(line1).not.toContain('approved')
+  for (const s of ['approved', '✓ CI', '💬 1 unresolved']) expect(line2).toContain(s)
+  expect(rows(await render(160)).length).toBe(1)
+})
+
+test('marks a draft PR with the draft icon', async ($, on) => {
+  mock.clock(on)
+  const { cwd } = prCheckout(on, { state: 'OPEN', isDraft: true })
+  await $.session.start({ cwd } as never)
+  expect(JSON.stringify(await band($))).toContain('"\u{F4DD} "')
+})
+
+test('draws no PR above the prompt on a release branch, whose PR is the release candidate', async ($, on) => {
+  mock.clock(on)
+  const { cwd } = prCheckout(on, { state: 'OPEN', isDraft: false, title: 'Release candidate 2.52.0' }, [], 'release/2.52.0')
+  await $.session.start({ cwd } as never)
+  expect(await band($)).toMatchObject({ type: 'Text', children: [] })
+})
+
+test('draws a merge conflict on an open PR\'s line, and a press opens the PR', async ($, on) => {
+  mock.clock(on)
+  const { cwd, opened } = prCheckout(on, { state: 'OPEN', isDraft: false, mergeable: 'CONFLICTING', baseRefName: 'release/2.53.0' })
+  await $.session.start({ cwd } as never)
+  expect(JSON.stringify(await band($))).toContain('⚠ merge conflict with release/2.53.0')
+  await $.ui.press({ plugin: 'statusline-mod', key: 'conflict' } as never)
+  expect(opened).toEqual([PR_URL])
+})
+
+test('draws no conflict line while GitHub has yet to work out whether the PR merges', async ($, on) => {
+  mock.clock(on)
+  const { cwd } = prCheckout(on, { state: 'OPEN', isDraft: false, mergeable: 'UNKNOWN', baseRefName: 'release/2.53.0' })
+  await $.session.start({ cwd } as never)
+  expect(JSON.stringify(await band($))).not.toContain('merge conflict')
+})
+
+test('draws an open PR\'s unresolved threads on its line; a press on them opens the PR', async ($, on) => {
+  mock.clock(on)
+  const { cwd, opened } = prCheckout(
+    on,
+    { state: 'OPEN', isDraft: false },
+    [],
+    'feat/x',
+    { reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }, { isResolved: false }] } },
+  )
+  await $.session.start({ cwd } as never)
+  const json = JSON.stringify(await band($))
+  expect(json).not.toContain('opened')
+  expect(json).toContain('💬 2 unresolved')
+  await $.ui.press({ plugin: 'statusline-mod', key: 'comments' } as never)
+  expect(opened).toEqual([PR_URL])
+})
+
+test('counts the conversation\'s comments by people, leaving bots out, once every thread is resolved', async ($, on) => {
+  mock.clock(on)
+  const person = { author: { __typename: 'User' } }
+  const { cwd } = prCheckout(on, { state: 'OPEN', isDraft: false }, [], 'feat/x', {
+    reviewThreads: { nodes: [{ isResolved: true }] },
+    comments: { nodes: [person, { author: { __typename: 'Bot' } }, person] },
+  })
+  await $.session.start({ cwd } as never)
+  const json = JSON.stringify(await band($))
+  expect(json).toContain('"💬 2"')
+  expect(json).not.toContain('unresolved')
 })

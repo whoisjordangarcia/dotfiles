@@ -2,8 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { appRows, collectBaseRef, collectBranchDiff, collectCi, collectGit, collectPr, nodeAppsIn, osc8Supported, scanListeners } from './statusline/collect'
-import { ciGlyph, nodeAppUrl } from './statusline/render'
-import type { Apps } from '../types'
+import { ciGlyph, nodeAppUrl, truncate } from './statusline/render'
+import type { Apps, PrRow } from '../types'
 import type { Io, Shared } from './statusline/types'
 
 // The statusLine command (cli/statusline.ts) renders each run from its own payload plus this file, so
@@ -11,6 +11,7 @@ import type { Io, Shared } from './statusline/types'
 const DIR = '/tmp/statusline-mod'
 
 const apps = atom({ plugin: 'statusline-mod', key: 'apps' } as const, [] as Apps)
+const prRow = atom({ plugin: 'statusline-mod', key: 'pr' } as const, null as PrRow | null)
 
 // Each source on its own lifetime, so the 1s statusLine refresh never waits on the slow ones: git moves
 // as you work; the base branch, PR and CI rarely do (and cost a network call or a dozen git runs).
@@ -55,6 +56,7 @@ const mod = {
   fetched: { git: -Infinity, diff: -Infinity, base: -Infinity, pr: -Infinity, ci: -Infinity, node: -Infinity, osc8: -Infinity },
   /** The branch the PR, CI and base were fetched for. */
   branch: '',
+  ci: '' as PrRow['ci'],
   isRefreshing: false,
   written: '',
   frame: 0,
@@ -114,6 +116,7 @@ async function refresh($: EngineInterface) {
       s.branchDiff = undefined
       s.pr = undefined
       s.ci = ''
+      mod.ci = ''
     }
     await write($)
 
@@ -133,9 +136,16 @@ async function refresh($: EngineInterface) {
     }
     // CI only matters while the PR is open.
     if (s.pr?.state === 'OPEN' && now - mod.fetched.ci >= TTL_MS.ci) {
-      s.ci = ciGlyph(await shared($, `ci:${cwd}:${branch}`, TTL_MS.ci, () => collectCi(io, cwd, branch)))
+      mod.ci = await shared($, `ci:${cwd}:${branch}`, TTL_MS.ci, () => collectCi(io, cwd, branch))
+      s.ci = ciGlyph(mod.ci)
       mod.fetched.ci = now
     }
+    // A release branch's PR is the release candidate, not this session's work.
+    const row: PrRow | null =
+      s.pr && !branch.startsWith('release/')
+        ? { ...s.pr, ci: s.pr.state === 'OPEN' ? mod.ci : '' }
+        : null
+    if (JSON.stringify(row) !== JSON.stringify(await read($, prRow))) await update($, prRow, () => row)
     // The lsof scan is skipped unless this looks like a Node project or an earlier scan found apps.
     if (now - mod.fetched.node >= TTL_MS.node && (s.nodeApps.length || (await io.exists(`${cwd}/package.json`)))) {
       s.nodeApps = nodeAppsIn(await shared($, 'listeners', TTL_MS.node, () => scanListeners(io)), cwd)
@@ -236,21 +246,139 @@ export const register: Register = on => {
     }
   })
 
-  // This checkout's dev servers, one row each: a link while running, red while down. The statusLine leaves them out.
+  // The branch's PR, then this checkout's running dev servers, one row each; a press opens it. The statusLine leaves them out.
+  // Buttons rather than Links: a terminal without OSC 8 draws a Link's text and then its URL, the URL twice.
+  // The PR's ticket and title are OSC 8 Links all the same: a Button takes no click in the classic renderer, a Link a Cmd+click.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const rows = await read($, apps)
-    if (e.props.hasSurvey || !rows.length) return next(e)
-    const { Box, Link, Text } = $.ui.resolve(e)
+    const pr = await read($, prRow)
+    if (e.props.hasSurvey || (!rows.length && !pr)) return next(e)
+    const { Box, Button, Link, Text } = $.ui.resolve(e)
+    const open = (url: string) => () => void $.process.run(['open', url])
+    const status = pr && prStatus(pr)
+    const ci = pr?.ci && CI[pr.ci]
+    // PR titles read `feat(NES-1234): description`: the ticket leads the row and the conventional prefix is dropped.
+    const issue = pr?.title?.match(/\b[A-Z][A-Z0-9]*-\d+\b/)?.[0]
+    const ticket = issue ?? (pr ? `#${pr.url.slice(pr.url.lastIndexOf('/') + 1)}` : '')
+    const bare = pr?.title?.replace(/^\w+(\([^)]*\))?!?:\s*/, '') ?? ''
+    const talk = pr?.unresolved
+      ? { label: `💬 ${pr.unresolved} unresolved`, color: 'warning' as const }
+      : pr?.comments
+        ? { label: `💬 ${pr.comments}` }
+        : undefined
+    const conflict = pr?.conflict ? `⚠ merge conflict${pr.base ? ` with ${pr.base}` : ''}` : ''
+    const extras = pr?.state === 'OPEN' ? (talk ? talk.label.length + 3 : 0) + (conflict ? conflict.length + 3 : 0) : 0
+    // A folded phone gets the apps as one row of names, ports and URLs left out.
+    const phone = e.props.bodyColumns < PHONE_COLS
+    const review = pr && reviewLabel(pr)
+    const meta = (review ? review.label.length + 3 : 0) + (ci ? ci.label.length + 3 : 0) + extras
+    // A row too narrow for the meta and a readable title, a folded phone's, moves the meta to a second line.
+    const oneLine = !bare || e.props.bodyColumns - 2 - ticket.length - 1 - meta >= TITLE_MIN
+    // What the row has left once the dot, the ticket and, on one line, the meta are drawn; `truncate` adds the `…`.
+    const titleRoom = Math.min(TITLE_MAX, e.props.bodyColumns - 2 - ticket.length - 1 - (oneLine ? meta : 0))
+    const title = bare && titleRoom > 1 ? truncate(bare, titleRoom - 1) : ''
+    const metaParts = pr && status
+      ? [
+          review && <Text color={review.color}>{review.label}</Text>,
+          ci && (
+            <Button key="ci" plain onPress={open(`${pr.url}/checks`)}>
+              <Text color={ci.color}>{ci.label}</Text>
+            </Button>
+          ),
+          pr.state === 'OPEN' && talk && (
+            <Button key="comments" plain onPress={open(pr.url)}>
+              <Text color={talk.color} dimColor={!talk.color}>{talk.label}</Text>
+            </Button>
+          ),
+          pr.state === 'OPEN' && conflict && (
+            <Button key="conflict" plain onPress={open(pr.url)}>
+              <Text color="error">{conflict}</Text>
+            </Button>
+          ),
+        ].filter(Boolean)
+      : []
+    const metaRow = metaParts.length > 0 && <Box>{metaParts.flatMap((p, i) => (i ? [<Text dimColor> · </Text>, p] : [p]))}</Box>
     return (
       <Box flexDirection="column">
-        {rows.map(({ name, port }) => (
-          <Text>
+        {pr && status && (
+          <Box>
+            <Text color={status.color} dimColor={status.dim}>{`${prIcon(pr)} `}</Text>
+            <Link href={issue ? `${LINEAR}/${issue}` : pr.url}>
+              <Text bold>{ticket}</Text>
+            </Link>
+            {title && <Text> </Text>}
+            {title && <Link href={pr.url}>{title}</Link>}
+            {oneLine && metaRow && <Text> </Text>}
+            {oneLine && metaRow}
+          </Box>
+        )}
+        {!oneLine && metaRow && (
+          <Box>
+            <Text>{'  '}</Text>
+            {metaRow}
+          </Box>
+        )}
+        {phone && rows.length > 0 && (
+          <Box flexWrap="wrap">
+            {rows.map(({ name, port }, i) => (
+              <Box>
+                <Text color={port ? 'success' : 'error'}>{`${i ? '  ' : ''}● `}</Text>
+                {port ? (
+                  <Button key={`app:${name}`} plain onPress={open(nodeAppUrl(name, port))}>
+                    {name}
+                  </Button>
+                ) : (
+                  <Text color="error">{`${name} down`}</Text>
+                )}
+              </Box>
+            ))}
+          </Box>
+        )}
+        {!phone && rows.map(({ name, port }) => (
+          <Box>
             <Text color={port ? 'success' : 'error'}>● </Text>
             <Text>{name.padEnd(18)}</Text>
-            {port ? <Link href={nodeAppUrl(name, port)}>{nodeAppUrl(name, port)}</Link> : <Text color="error">down</Text>}
-          </Text>
+            {port ? (
+              <Button key={`app:${name}`} plain onPress={open(nodeAppUrl(name, port))}>{nodeAppUrl(name, port)}</Button>
+            ) : (
+              <Text color="error">down</Text>
+            )}
+          </Box>
         ))}
       </Box>
     )
   })
+}
+
+/** Nerd Font octicons: git-pull-request, -draft, git-merge, git-pull-request-closed. */
+function prIcon(pr: PrRow) {
+  if (pr.state === 'MERGED') return '\u{F419}'
+  if (pr.state === 'CLOSED') return '\u{F4DC}'
+  return pr.draft ? '\u{F4DD}' : '\u{F407}'
+}
+
+const TITLE_MAX = 50
+const TITLE_MIN = 20
+const PHONE_COLS = 60
+const LINEAR = 'https://linear.app/nest-genomics/issue'
+
+const CI = {
+  pass: { label: '✓ CI', color: 'success' },
+  fail: { label: '✗ CI', color: 'error' },
+  pending: { label: '⏳ CI', color: 'warning' },
+} as const
+
+/** The icon's colour says the PR's state; the label only a review's verdict on an open, ready PR. */
+function prStatus(pr: PrRow): { label: string; color?: 'success' | 'warning' | 'error' | 'merged'; dim?: boolean } {
+  if (pr.state === 'MERGED') return { label: '', color: 'merged' }
+  if (pr.state === 'CLOSED') return { label: '', color: 'error' }
+  if (pr.draft) return { label: '', dim: true }
+  return { label: '', color: 'success' }
+}
+
+function reviewLabel(pr: PrRow): { label: string; color: 'success' | 'warning' } | undefined {
+  if (pr.state !== 'OPEN' || pr.draft) return undefined
+  if (pr.review === 'APPROVED') return { label: 'approved', color: 'success' }
+  if (pr.review === 'CHANGES_REQUESTED') return { label: 'changes requested', color: 'warning' }
+  return undefined
 }

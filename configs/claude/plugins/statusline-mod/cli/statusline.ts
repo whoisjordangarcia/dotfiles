@@ -71,7 +71,8 @@ try {
 const state: State = { ...fromPayload(input, process.env.CLAUDE_EFFORT ?? ''), baseRef: '', ci: '', nodeApps: [] }
 
 // ai-stats reads plan limits from the whole payload; one history line per 5 minutes at most.
-if (state.rate5h.pct !== -1) {
+// Either window alone counts: Claude Code 2.1.325 sends seven_day without five_hour.
+if (state.rate5h.pct !== -1 || state.rate7d.pct !== -1) {
   const stats = `${process.env.XDG_CACHE_HOME || `${process.env.HOME}/.cache`}/ai-stats`
   write(`${stats}/statusline.json`, raw)
   if (age(`${stats}/limits.log`) >= 300) appendFileSync(`${stats}/limits.log`, `${now} ${state.rate5h.pct} ${state.rate7d.pct}\n`)
@@ -91,8 +92,8 @@ if (sid && existsSync(`/tmp/statusline-mod/${sid}.state`)) {
 
 // A spinner only ticks while its file does; a session killed mid-reply mustn't leave one spinning.
 if (shared?.speed?.spin && age(`/tmp/statusline-mod/${sid}.state`) > 3) shared.speed = { rate: shared.speed.rate }
-// The mod draws running dev servers above the prompt, so the line leaves them out.
-if (shared) Object.assign(state, shared, { nodeApps: [] })
+// The mod draws running dev servers and the PR above the prompt, so the line leaves them out.
+if (shared) Object.assign(state, shared, { nodeApps: [], pr: undefined, ci: '' })
 else if (cwd && existsSync(cwd)) {
   const key = md5(cwd)
   const gitFile = `${GIT_DIR}/${key}_git.json`

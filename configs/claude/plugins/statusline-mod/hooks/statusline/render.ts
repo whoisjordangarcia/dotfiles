@@ -1,15 +1,18 @@
-import type { Git, Limit, Opts, Pr, Speed, State } from './types'
+import type { Git, Limit, Opts, Speed, State } from './types'
 
 // The terminal's own 16-colour slots, so the line follows its theme in light and dark.
 const ACCENT = '\x1b[0;35m'
 const WHITE = '\x1b[0;39m'
 const WARN = '\x1b[0;33m'
-const DIM = '\x1b[0;2;39m'
+const DIM = '\x1b[0;90m'
+const COOL = '\x1b[0;34m'
 const ADD = '\x1b[0;32m'
 const DEL = '\x1b[0;31m'
 const RESET = '\x1b[0m'
 
-const SEP = `${DIM} ⋮ ${RESET}`
+const SEP = `${DIM} • ${RESET}`
+// Narrower than this is a folded phone: the context meter goes even when it would fit, the % stays.
+const FOLD_COLS = 60
 
 /** printf "%.0f": ties go to the even neighbour. */
 export function round(x: number) {
@@ -44,21 +47,14 @@ function oscLink(url: string, text: string, opts: Opts) {
   return opts.osc8 ? `\x1b]8;;${url}\x07${text}\x1b]8;;\x07` : text
 }
 
-// ━ is box-drawing, which the terminal draws itself: crisp at any font size, unlike ▰▱.
+// █░ are block elements, which the terminal draws itself: crisp at any font size, unlike ▰▱; the ░ track reads without colour.
 function meter(pct: number, fill: string) {
   const filled = Math.min(10, Math.floor((pct * 10 + 50) / 100))
-  return `${fill}${'━'.repeat(filled)}${DIM}${'━'.repeat(10 - filled)}${RESET}`
+  return `${fill}${'█'.repeat(filled)}${DIM}${'░'.repeat(10 - filled)}${RESET}`
 }
 
 export function ciGlyph(kind: '' | 'fail' | 'pending' | 'pass') {
   return kind === 'fail' ? `${DEL}✗${RESET}` : kind === 'pending' ? `${WARN}⏳${RESET}` : kind === 'pass' ? `${ADD}✓${RESET}` : ''
-}
-
-function prStateColor(state: string, draft: boolean) {
-  if (state === 'MERGED') return ACCENT
-  if (state === 'OPEN' && draft) return DIM
-  if (state === 'CLOSED') return DIM
-  return ADD
 }
 
 function formatCommitAge(secs: number) {
@@ -100,20 +96,9 @@ function speedDisplay(s: Speed | undefined) {
   return `${DIM}${n !== undefined ? n : '–'} tok/s${RESET}`
 }
 
-function prBadge(pr: Pr, ci: string, opts: Opts) {
-  const number = pr.url.slice(pr.url.lastIndexOf('/') + 1)
-  const suffix =
-    pr.state === 'MERGED' ? ' merged' : pr.state === 'CLOSED' ? ' closed' : pr.state === 'OPEN' && pr.draft ? ' draft' : ''
-  let review = ''
-  if (pr.state === 'OPEN' && !pr.draft) {
-    if (pr.review === 'APPROVED') review = `${ADD}approved${RESET}`
-    else if (pr.review === 'CHANGES_REQUESTED') review = `${WARN}changes${RESET}`
-  }
-  let badge = `${prStateColor(pr.state, pr.draft)}${oscLink(pr.url, `#${number}`, opts)}${suffix}${RESET}`
-  if (review) badge += ` ${review}`
-  if (pr.state === 'OPEN' && ci) badge += ` ${oscLink(`${pr.url}/checks`, ci, opts)}`
-  return badge
-}
+// Worktree and branch names past this end in an ellipsis.
+const NAME_MAX = 30
+const PHONE_NAME_MAX = 14
 
 export function line2(s: State, opts: Opts) {
   const g = s.git
@@ -129,20 +114,9 @@ export function line2(s: State, opts: Opts) {
     }
   }
 
-  const pr = branch && s.pr?.url ? s.pr : undefined
-  const badge = pr ? prBadge(pr, s.ci, opts) : ''
-
-  let wtPr = ''
-  if (branch) {
-    if (isWorktree && wtName) {
-      if (badge) wtPr = `${prStateColor(pr!.state, pr!.draft)}⎇${RESET} ${badge}`
-      else {
-        // A worktree named after its branch needs no ⎇ label.
-        const norm = (x: string) => x.replace(/[/-]/g, '').toLowerCase()
-        if (norm(branch) !== norm(wtName)) wtPr = `${DIM}⎇ ${truncate(wtName, 45)}${RESET}`
-      }
-    } else if (badge) wtPr = badge
-  }
+  // One name per worktree: the branch when the directory is named after it, else the directory.
+  const norm = (x: string) => x.replace(/[/-]/g, '').toLowerCase()
+  const showWtName = isWorktree && wtName !== '' && norm(branch) !== norm(wtName)
 
   const sync = g
     ? [g.ahead > 0 ? `${WHITE}↑${g.ahead}${RESET}` : '', g.behind > 0 ? `${WHITE}↓${g.behind}${RESET}` : ''].filter(Boolean).join(' ')
@@ -153,33 +127,27 @@ export function line2(s: State, opts: Opts) {
   const web = g?.web ?? ''
   const link = (path: string, text: string) => (web ? oscLink(`${web}${path}`, text, opts) : text)
   const d = s.branchDiff
-  // Dimmed whole: the bright +/- further along is uncommitted work, which this already counts.
   const diff =
-    d && d.files > 0 ? ` ${DIM}${[`${d.files}f`, d.added > 0 ? `+${d.added}` : '', d.removed > 0 ? `-${d.removed}` : ''].filter(Boolean).join(' ')}${RESET}` : ''
+    d && d.files > 0
+      ? ` ${[`${DIM}${d.files}f${RESET}`, d.added > 0 ? `${ADD}+${d.added}${RESET}` : '', d.removed > 0 ? `${DEL}-${d.removed}${RESET}` : ''].filter(Boolean).join(' ')}`
+      : ''
   const base =
-    branch && s.baseRef && s.baseRef !== branch ? link(`/compare/${s.baseRef}...${branch}`, `${DIM}← ${DIM}${s.baseRef}${RESET}${diff}`) : ''
+    branch && s.baseRef && s.baseRef !== branch && diff ? link(`/compare/${s.baseRef}...${branch}`, diff.trimStart()) : ''
   const age =
     g && g.commitEpoch > 0 && opts.now - g.commitEpoch < 18000 ? link(`/commit/${g.sha}`, formatCommitAge(opts.now - g.commitEpoch)) : ''
-  const branchText = link(`/tree/${branch}`, `${ACCENT}${truncate(branch, 45)}${RESET}`)
+  // A folded phone cuts the worktree or branch name harder, so line 2 keeps the rest beside it.
+  const nameMax = opts.cols > 0 && opts.cols < FOLD_COLS ? PHONE_NAME_MAX : NAME_MAX
+  // On main the branch name says nothing; any other branch is shown.
+  const branchText = branch === 'main' ? '' : link(`/tree/${branch}`, `${ACCENT}${truncate(branch, nameMax)}${RESET}`)
 
   let out = ''
   if (branch) {
-    if (isWorktree) {
-      if (wtPr) out += wtPr
-      if (out) out += ' '
-      out += branchText
-      if (base) out += ` ${base}`
-      if (sync) out += (out ? SEP : '') + sync
-    } else {
-      out += branchText
-      if (wtPr) out += ` ${wtPr}`
-      if (base) out += ` ${base}`
-      if (sync) out += SEP + sync
-    }
+    out = [showWtName ? link(`/tree/${branch}`, `${ACCENT}⎇ ${truncate(wtName, nameMax)}${RESET}`) : branchText, base].filter(Boolean).join(' ')
+    if (sync) out += (out ? SEP : '') + sync
     const repo = isWorktree && g?.gitCommon ? g.gitCommon.replace(/\/\.git$/, '').split('/').pop()! : s.cwd.split('/').pop()!
-    if (repo) out = `${link('', `${WHITE}${truncate(repo, 30)}${RESET}`)}${SEP}${out}`
+    if (repo) out = `${link('', `${WHITE}${truncate(repo, 30)}${RESET}`)}${out ? SEP + out : ''}`
   }
-  if (!out && isWorktree && wtName) out = `${DIM}⎇ ${truncate(wtName, 45)}${RESET}`
+  if (!out && isWorktree && wtName) out = `${DIM}⎇ ${truncate(wtName, nameMax)}${RESET}`
   if (lines) out += (out ? SEP : '') + lines
   if (age) out += (out ? SEP : '') + age
   return out
@@ -295,7 +263,7 @@ export function render(s: State, opts: Opts) {
   const modelSegment = [hidden ? '' : `${DIM}${shortModel(s.model)}${RESET}`, effort].filter(Boolean).join(' ')
 
   const pct = round(s.ctxPct)
-  const [barColor, pctColor, warn] = pct >= 80 ? [DEL, DEL, ' ⚠️'] : pct >= 50 ? [WARN, WARN, ''] : [ACCENT, WHITE, '']
+  const [barColor, pctColor, warn] = pct >= 80 ? [DEL, DEL, ' ⚠️'] : pct >= 50 ? [WARN, WARN, ''] : [COOL, WHITE, '']
   // Padded to fixed widths so the line holds still while they change; everything after them would shift.
   const tokens = s.ctxCurrent > 0 ? ` ${DIM}(${formatTokens(s.ctxCurrent).padStart(4)})${RESET}` : ''
   const pctText = `${pctColor}${String(pct).padStart(3)}%${RESET}`
@@ -340,6 +308,7 @@ export function render(s: State, opts: Opts) {
   if (opts.cols > 0) {
     const shed = (incSpeed: boolean) => {
       for (const [tok, cache_, bar] of [[true, true, true], [true, true, false], [true, false, false], [false, false, false]] as const) {
+        if (bar && opts.cols < FOLD_COLS) continue
         l1 = line1(tok, cache_, incSpeed, bar)
         if (visibleWidth(l1) <= opts.cols) return true
       }

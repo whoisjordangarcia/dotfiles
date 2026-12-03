@@ -26,7 +26,12 @@ export type Git = {
 
 export type Diff = { files: number; added: number; removed: number }
 
-export type Pr = { url: string; state: string; draft: boolean; review: string }
+/** Everything optional absent where it came from the CLI's cache, which keeps only the four required fields.
+ * `unresolved` counts review threads; `comments` the conversation's comments by people, bots left out. */
+export type Pr = {
+  url: string; state: string; draft: boolean; review: string
+  title?: string; conflict?: boolean; base?: string; createdAt?: string; unresolved?: number; comments?: number
+}
 
 /** `spin` through a turn, `est` while its text streams, `rate` once a reply has finished; `blocked` while a tool waits on the person. */
 export type Speed = { spin?: string; est?: number; rate?: number; blocked?: boolean }

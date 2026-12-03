@@ -24,4 +24,4 @@ done
 
 # Nothing could run it: the payload's basics rather than a blank row.
 jq -r '[(.model.display_name // "?"), ("$" + ((.cost.total_cost_usd // 0) * 100 | round / 100 | tostring)),
-  ((.context_window.used_percentage // 0 | round | tostring) + "%")] | join(" ⋮ ")' <<<"$input" 2>/dev/null
+  ((.context_window.used_percentage // 0 | round | tostring) + "%")] | join(" • ")' <<<"$input" 2>/dev/null
