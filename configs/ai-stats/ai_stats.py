@@ -868,6 +868,16 @@ def summary(data):
         out[k] = {"used_percentage": pct, "resets_at": v.get("resets_at"),
                   "projected_percentage": None if pace is None else round(pace, 1)}
 
+    # The statusline cache is the live source. When Claude has stopped sending rate_limits, the
+    # sample log still has the last week percentage the bar was drawing.
+    if "seven_day" not in out:
+        history = data.get("history") or []
+        if history:
+            sampled, _session, week = history[-1]
+            if now - sampled <= 7 * 86400:
+                out["seven_day"] = {"used_percentage": week, "resets_at": None,
+                                    "projected_percentage": None, "stale": 1}
+
     def totals(days):
         return {"tokens": sum(sum(d["tokens"].values()) for d in days),
                 "cost_usd": round(sum(sum(d["cost"].values()) for d in days), 2)}

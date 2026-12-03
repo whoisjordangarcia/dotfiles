@@ -91,6 +91,18 @@ with tempfile.TemporaryDirectory() as tmp:
     data.update(limits=({"seven_day": {"used_percentage": 50, "resets_at": 1000 + 3.5 * 86400}}, 990), now=1000, history=[], today=today)
     js = cs.summary(data)
     check("json: week pace projected to reset", js["limits"]["seven_day"]["projected_percentage"] == 100)
+    data.update(history=[(900, 8, 93)])
+    js = cs.summary(data)
+    check("json: live week wins over the sample log",
+          js["limits"]["seven_day"]["used_percentage"] == 50 and "stale" not in js["limits"]["seven_day"])
+    data.update(limits=({}, None), history=[(1000 - 8 * 86400, 1, 10)])
+    check("json: week sample older than 7d is dropped", "seven_day" not in cs.summary(data)["limits"])
+    data.update(history=[(1000 - 8 * 86400, 1, 10), (900, 8, 93)])
+    sd = cs.summary(data)["limits"]["seven_day"]
+    check("json: last week sample fills an empty live limit",
+          sd["used_percentage"] == 93 and sd["stale"] == 1 and sd["projected_percentage"] is None)
+    data.update(limits=({"seven_day": {"used_percentage": 50, "resets_at": 1000 + 3.5 * 86400}}, 990), history=[])
+    js = cs.summary(data)
     check("json: today, week and month totals", js["today"] == js["week"] == js["month"] and js["today"]["tokens"] == 215)
     check("json: cache age in seconds", js["limits_age_secs"] == 10)
     for panel in cs.PANELS:
