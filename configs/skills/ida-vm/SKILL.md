@@ -14,7 +14,7 @@ Configured in `~/.claude.json` (`mcpServers.ida`) and `~/.config/opencode/openco
 Consequences:
 - **`input_path` is a Windows path in the VM.** Host paths (`/home/jordan/...`) don't exist there.
 - The `.i64` is written next to the input → never open files in `C:\Windows\System32` (not writable); copy them first.
-- Sessions live in a supervisor inside the VM and are **shared across clients** (Claude Code, opencode2): always `idb_list` first and reuse an open session instead of re-opening; don't `idb_close` a session you didn't open.
+- Sessions live in a supervisor inside the VM and are **shared across clients** (Claude Code, opencode): always `idb_list` first and reuse an open session instead of re-opening; don't `idb_close` a session you didn't open.
 
 ## SSH into the VM
 
