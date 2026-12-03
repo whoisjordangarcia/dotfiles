@@ -64,15 +64,6 @@
       "installedAt": "2026-03-13T13:39:59.141Z",
       "updatedAt": "2026-03-13T13:39:59.141Z"
     },
-    "nest-linear": {
-      "source": "Nest-Genomics/ai-skills",
-      "sourceType": "git",
-      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
-      "skillPath": "skills/nest-linear/SKILL.md",
-      "skillFolderHash": "",
-      "installedAt": "2026-03-13T13:39:59.142Z",
-      "updatedAt": "2026-03-13T13:39:59.142Z"
-    },
     "nest-posthog": {
       "source": "Nest-Genomics/ai-skills",
       "sourceType": "git",

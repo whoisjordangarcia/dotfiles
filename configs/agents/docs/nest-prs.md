@@ -4,8 +4,12 @@
 
 - **Run `nest-sequester-review` locally, then open the PR.** Every push to an open PR — drafts included — burns GitHub Actions runners, so review and fix on the branch first: run it from the branch's checkout with the default `TARGET=branch`, so the report stays local. Open the PR once a pass leaves no Critical or Important findings. A draft PR (`gh pr create --draft`) is allowed earlier only when CI is genuinely needed mid-work; never mark one ready until a pass is clean and CI is green. Paste the verdict in the report.
 - **`sequester-approved` = the sequester review passed.** In PR mode (`TARGET=<n>`) `nest-sequester-review` adds it on a clean pass and removes it when a later pass finds a Critical or Important issue. New commits on an approved PR mean removing it and running another pass. Never add it by hand. `agent-approved` is retired; don't add it.
-- **Cap of 4 open PRs at a time.** Before opening one, count mine with `gh pr list --author @me --state open`. At 4, do **not** open a fifth — tell me the limit is reached, list what is already open, and ask which to merge, close, or fold into an existing branch. Drafts occupy a slot too.
 - **Keep the open PR and Linear ticket in sync as scope grows.** When new commits or findings land on a branch with an open PR, ask whether to update the PR title/body and the Linear ticket.
+
+- **Resolving PR comments always means replying.** Every review thread: reply in the thread with what changed (and the SHA), then resolve it. Every top-level comment or review body with no thread (a pasted GPT review, a Bugbot summary): answer with one `gh pr comment` listing each item as fixed (SHA), declined (reason) or deferred (ticket). Never fix silently.
+
+- **Re-query, never cache.** Pull a PR's threads, comments, reviews and checks fresh right before merging or calling it done. A status table from earlier in the session is already stale.
+- **Cursor reviews once, when the PR opens; Dmitry reviews every push.** `Cursor Automation: Nest Code Review` runs once, on the head commit at open, and takes 11–30 min, so wait for it before calling a fresh PR comment-free. Later pushes never get a Cursor review: their suites sit `QUEUED` for good, so don't gate on them. After each fix push, the feedback to wait for is Dmitry's (`dt-globelaxy`) next review.
 
 ## Reporting on a PR
 

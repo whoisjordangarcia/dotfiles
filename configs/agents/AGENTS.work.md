@@ -41,20 +41,29 @@ A comment is **load-bearing** when deleting it costs a competent reader somethin
 - **Feature work happens in worktrees off the latest `release/*`, never `main`.** Keep the main working copy on the current active `release/X.Y.Z`.
 - Auto-merging on the Nest repo uses `--merge`; the repo rejects squash merges.
 - **A failing pre-commit hook means fix the underlying issue.** Never `--no-verify`.
-- **Any PR action — opening, marking ready, labelling, listing or reporting, stacking, or new commits landing on an open PR — read `~/.claude/docs/nest-prs.md` first.** In short: run `nest-sequester-review` locally and open the PR only after a clean pass (every push to an open PR burns GitHub Actions runners); at most 4 open PRs; `sequester-approved` only from a clean pass with fixes pushed; report PRs as link + title + Linear link + base branch; propose a stack, never start one.
+- **Any PR action — opening, marking ready, labelling, listing or reporting, stacking, or new commits landing on an open PR — read `~/.claude/docs/nest-prs.md` first.** In short: run `nest-sequester-review` locally and open the PR only after a clean pass (every push to an open PR burns GitHub Actions runners); `sequester-approved` only from a clean pass with fixes pushed; report PRs as link + title + Linear link + base branch; propose a stack, never start one.
 
 ## Linear
 
 - Default assignee Jordan (`f1ba83f4-dd6c-40f9-9d87-e6a77e52b91b`).
 - **Set new tickets to `Backlog` as part of creation.** A genuinely critical ticket may stay in `Triage`, but say so and confirm rather than leaving it there silently.
 
+## Slack
+
+- **Show me the draft and destination before posting anything as me; send only after I approve.**
+
 ## Progress — rexpad
 
 - **In a Rex terminal, track multi-step work in `rexpad` so I can see where you are at a glance.** Before starting, write the plan and open the pane (`rexpad` skill, or `rexpad skill show`); tick off each item the moment it finishes.
 
-## Showing visuals — show-image, show-html
+## Showing visuals — terminal-browser, show-image
 
-- **In a Rex terminal, show me anything visual in a pane instead of pointing me at a file.** Image or screenshot → `show-image`, captured at 2x. HTML file or URL → `show-html`. Both take keyboard focus, so skip them for screenshots you take to check your own work.
+- **In a Rex terminal, show me anything visual in a pane instead of pointing me at a file.** HTML file, URL or local dev server → `terminal-browser open <path|url|localhost:port> --split right`, a real browser I can click and scroll beside your pane; more pages open as tabs in that same browser. Image or screenshot → `show-image`, captured at 2x. Without `terminal-browser` on PATH, fall back to `show-html`. Skip all of these for screenshots you take to check your own work.
+
+## Browser — opencode browse first
+
+- **Drive a browser with the `browse` MCP tools (opencode browse, paired with my Brave) by default, including for local runbooks and UI tests**, not `agent-browser`. Fall back to `agent-browser` only when browse isn't connected (`browse pair --list`), when the work must run headless or in parallel, or when a skill's scripts need it (`nest-portal-sign-in`, `nest-agent-browser`, `runbook-review`, `nest-ac-validation` helpers).
+- **browse runs in my real Brave, signed in as me.** Open only local (`dev.*.nestgenomics.com`, `localhost`) and tst/stg URLs. Never open a prd app or console in it, and never change account settings or send anything from my signed-in sessions (GitHub, Linear, Slack, email) unless I asked for that exact action.
 
 ## Pointers
 
