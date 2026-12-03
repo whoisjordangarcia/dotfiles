@@ -24,7 +24,7 @@ test('writes the collected state at session start', async ($, on) => {
   expect(state()).toEqual({ cwd: '/work/notes', baseRef: '', ci: '', nodeApps: [], speed: {}, osc8: false })
 })
 
-test('draws a set-up checkout\'s apps above the prompt: running as buttons, unmapped ones to localhost, down ones and a nested worktree\'s not at all', async ($, on) => {
+test('draws a set-up checkout\'s apps above the prompt on one line: running ones by name, down ones and a nested worktree\'s not at all', async ($, on) => {
   mock.clock(on)
   const cwd = '/work/nest'
   on('session.start', () => ({ cwd }) as never)
@@ -57,12 +57,12 @@ test('draws a set-up checkout\'s apps above the prompt: running as buttons, unma
   } as never)
 
   const json = JSON.stringify(tree)
-  expect(json).toContain('yoda')
-  expect(json).toContain('https://dev.yoda.nestgenomics.com:3113')
+  expect(json).toContain('"yoda"')
+  expect(json).toContain('"nest"')
+  expect(json).not.toContain('https://')
   expect(json).not.toContain('47123')
   expect(json).not.toContain('client-api')
   expect(json).not.toContain('down')
-  expect(json).toContain('http://localhost:6006')
 })
 
 test('draws nothing above the prompt while every app in a set-up checkout is down', async ($, on) => {
@@ -116,7 +116,7 @@ test('takes the node servers from another session\'s fresh scan instead of runni
     props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 120 },
   } as never)
 
-  expect(JSON.stringify(tree)).toContain('https://dev.yoda.nestgenomics.com:3113')
+  expect(JSON.stringify(tree)).toContain('"yoda"')
   expect(ran).not.toContain('lsof')
   expect(ran).not.toContain('ps')
 })
@@ -186,7 +186,7 @@ test('draws an open PR\'s CI beside it, and a press opens its checks', async ($,
   expect(opened).toEqual([`${PR_URL}/checks`])
 })
 
-test('draws a running app as one press that opens its URL, never a Link that repeats it', async ($, on) => {
+test('draws a running app as one press that opens its URL, never a Link or the URL itself', async ($, on) => {
   mock.clock(on)
   const cwd = '/work/nest'
   const opened: string[] = []
@@ -211,7 +211,7 @@ test('draws a running app as one press that opens its URL, never a Link that rep
   await $.session.start({ cwd } as never)
   const json = JSON.stringify(await band($))
   expect(json).not.toContain('"Link"')
-  expect(json.split('https://dev.yoda.nestgenomics.com:3113').length - 1).toBe(1)
+  expect(json).not.toContain('https://dev.yoda.nestgenomics.com:3113')
   await $.ui.press({ plugin: 'statusline-mod', key: 'app:yoda' } as never)
   expect(opened).toEqual(['https://dev.yoda.nestgenomics.com:3113'])
 })

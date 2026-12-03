@@ -161,6 +161,16 @@ export const KNOWN_APPS: Record<string, string> = {
   yoda: 'apps/frontend/yoda',
 }
 
+/** The app's name in the mod's rows; an app not listed keeps its own. */
+export function appLabel(name: string) {
+  switch (name) {
+    case 'client-api': return 'api'
+    case 'patient-navigator': return 'patient'
+    case 'provider-portal': return 'provider'
+    default: return name
+  }
+}
+
 export function nodeAppUrl(name: string, port: string) {
   switch (name) {
     case 'client-api': return `https://dev.api.nestgenomics.com:${port}/graphql`

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { appRows, collectBaseRef, collectBranchDiff, collectCi, collectGit, collectPr, nodeAppsIn, osc8Supported, scanListeners } from './statusline/collect'
-import { ciGlyph, nodeAppUrl, truncate } from './statusline/render'
+import { appLabel, ciGlyph, nodeAppUrl, truncate } from './statusline/render'
 import type { Apps, PrRow } from '../types'
 import type { Io, Shared } from './statusline/types'
 
@@ -268,8 +268,6 @@ export const register: Register = on => {
         : undefined
     const conflict = pr?.conflict ? `⚠ merge conflict${pr.base ? ` with ${pr.base}` : ''}` : ''
     const extras = pr?.state === 'OPEN' ? (talk ? talk.label.length + 3 : 0) + (conflict ? conflict.length + 3 : 0) : 0
-    // A folded phone gets the apps as one row of names, ports and URLs left out.
-    const phone = e.props.bodyColumns < PHONE_COLS
     const review = pr && reviewLabel(pr)
     const meta = (review ? review.label.length + 3 : 0) + (ci ? ci.label.length + 3 : 0) + extras
     // A row too narrow for the meta and a readable title, a folded phone's, moves the meta to a second line.
@@ -318,33 +316,22 @@ export const register: Register = on => {
             {metaRow}
           </Box>
         )}
-        {phone && rows.length > 0 && (
+        {rows.length > 0 && (
           <Box flexWrap="wrap">
             {rows.map(({ name, port }, i) => (
               <Box>
                 <Text color={port ? 'success' : 'error'}>{`${i ? '  ' : ''}● `}</Text>
                 {port ? (
                   <Button key={`app:${name}`} plain onPress={open(nodeAppUrl(name, port))}>
-                    {name}
+                    {appLabel(name)}
                   </Button>
                 ) : (
-                  <Text color="error">{`${name} down`}</Text>
+                  <Text color="error">{`${appLabel(name)} down`}</Text>
                 )}
               </Box>
             ))}
           </Box>
         )}
-        {!phone && rows.map(({ name, port }) => (
-          <Box>
-            <Text color={port ? 'success' : 'error'}>● </Text>
-            <Text>{name.padEnd(18)}</Text>
-            {port ? (
-              <Button key={`app:${name}`} plain onPress={open(nodeAppUrl(name, port))}>{nodeAppUrl(name, port)}</Button>
-            ) : (
-              <Text color="error">down</Text>
-            )}
-          </Box>
-        ))}
       </Box>
     )
   })
@@ -359,7 +346,6 @@ function prIcon(pr: PrRow) {
 
 const TITLE_MAX = 50
 const TITLE_MIN = 20
-const PHONE_COLS = 60
 const LINEAR = 'https://linear.app/nest-genomics/issue'
 
 const CI = {
