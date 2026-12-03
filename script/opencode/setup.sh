@@ -5,6 +5,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 
 source "$SCRIPT_DIR/../common/log.sh"
 source "$SCRIPT_DIR/../common/symlink.sh"
+source "$SCRIPT_DIR/../common/dot_env.sh"
 
 # Make nvm-installed node available — this script runs as its own process,
 # so it doesn't inherit nvm from the node component's shell.
@@ -45,8 +46,14 @@ else
 	debug "browse CLI already installed"
 fi
 
+dot_export_env
+OPENCODE_CONFIG_SRC="$SCRIPT_DIR/../../configs/opencode/opencode.json"
+if [[ "$DOT_ENV" == "work" ]]; then
+	OPENCODE_CONFIG_SRC="$SCRIPT_DIR/../../configs/opencode/opencode.work.json"
+fi
+
 mkdir -p "$HOME/.config/opencode"
-link_file "$SCRIPT_DIR/../../configs/opencode/opencode.json" "$HOME/.config/opencode/opencode.json"
+link_file "$OPENCODE_CONFIG_SRC" "$HOME/.config/opencode/opencode.json"
 mkdir -p "$HOME/.config/opencode/plugins"
 link_file "$SCRIPT_DIR/../../configs/opencode/plugins/statusline-mod" "$HOME/.config/opencode/plugins/statusline-mod"
 
