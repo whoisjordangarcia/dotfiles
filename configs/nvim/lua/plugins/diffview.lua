@@ -52,6 +52,7 @@ return {
       { "<leader>gq", "<cmd>DiffviewClose<cr>", desc = "Close diff view" },
     },
     opts = {
+      enhanced_diff_hl = true,
       view = {
         default = { layout = "diff2_horizontal" },
       },
