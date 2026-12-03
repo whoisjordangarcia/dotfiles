@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# PR panel for a Rex side pane: the branch's PR, CI, reviews, open threads and recent comments.
+# Usage: rex-pr-panel [DIR] [REFRESH_SECONDS]
+set -u
+dir="${1:-$PWD}"; every="${2:-60}"
+cd "$dir" 2>/dev/null || { echo "no such dir: $dir"; exit 1; }
+
+B=$'\e[1m'; D=$'\e[2m'; R=$'\e[0m'
+RED=$'\e[31m'; GRN=$'\e[32m'; YEL=$'\e[33m'; BLU=$'\e[34m'; MAG=$'\e[35m'; CYN=$'\e[36m'; GRY=$'\e[90m'
+
+cols() { local c; c=$(tput cols 2>/dev/null || echo 80); [ "$c" -lt 40 ] && c=40; echo "$c"; }
+rule() { local t="$1" c; c=$(cols); printf '\n%s%s %s %s%s\n' "${B}" "${BLU}" "$t" "$(printf '─%.0s' $(seq 1 $((c - ${#t} - 4))))" "${R}"; }
+wrap() { local ind="$1" max="$2" w; w=$(( $(cols) - ${#ind} - 1 )); fold -s -w "$w" | head -n "$max" | sed "s/^/$ind/"; }
+ago() { jq -rn --arg t "$1" '(now - ($t|fromdateiso8601)) as $s | if $s < 60 then "just now" elif $s < 3600 then "\($s/60|floor)m ago" elif $s < 86400 then "\($s/3600|floor)h ago" else "\($s/86400|floor)d ago" end'; }
+clean='gsub("<!--[\\s\\S]*?-->";"") | gsub("<[^>]+>";"") | gsub("\\*\\*";"") | gsub("`";"") | gsub("\\s+";" ") | ltrimstr(" ")'
+
+render() {
+  local pr
+  pr=$(gh pr view --json number,title,url,state,isDraft,author,createdAt,updatedAt,reviewDecision,mergeable,mergeStateStatus,baseRefName,headRefName,additions,deletions,changedFiles,labels,reviewRequests,statusCheckRollup,latestReviews,comments 2>/dev/null) \
+    || { printf '%sNo PR for %s%s%s\n%s%s%s\n' "${GRY}" "${B}" "$(git branch --show-current 2>/dev/null)" "${R}" "${D}" "$dir" "${R}"; return; }
+  local n; n=$(jq -r .number <<<"$pr")
+
+  local state badge
+  state=$(jq -r 'if .isDraft then "DRAFT" else .state end' <<<"$pr")
+  case "$state" in OPEN) badge="${GRN}● open${R}";; DRAFT) badge="${GRY}◌ draft${R}";; MERGED) badge="${MAG}◆ merged${R}";; *) badge="${RED}✕ closed${R}";; esac
+  printf '%s#%s%s  %s\n' "${B}${CYN}" "$n" "${R}" "$badge"
+  jq -r '.title' <<<"$pr" | wrap "" 3 | sed "s/^/${B}/;s/$/${R}/"
+  printf '%s%s  ←  %s%s\n' "${GRY}" "$(jq -r .baseRefName <<<"$pr")" "$(jq -r .headRefName <<<"$pr")" "${R}"
+  printf '%s%s%s · %s+%s%s %s−%s%s · %s files · opened %s · updated %s\n' \
+    "${B}" "$(jq -r .author.login <<<"$pr")" "${R}" \
+    "${GRN}" "$(jq -r .additions <<<"$pr")" "${R}" "${RED}" "$(jq -r .deletions <<<"$pr")" "${R}" \
+    "$(jq -r .changedFiles <<<"$pr")" "$(ago "$(jq -r .createdAt <<<"$pr")")" "$(ago "$(jq -r .updatedAt <<<"$pr")")"
+  local labels; labels=$(jq -r '[.labels[].name] | map("[" + . + "]") | join(" ")' <<<"$pr")
+  [ -n "$labels" ] && printf '%s%s%s\n' "${MAG}" "$labels" "${R}"
+
+  local rd mg ms
+  rd=$(jq -r '.reviewDecision // ""' <<<"$pr"); mg=$(jq -r .mergeable <<<"$pr"); ms=$(jq -r '.mergeStateStatus | ascii_downcase' <<<"$pr")
+  case "$rd" in APPROVED) rd="${GRN}✔ approved${R}";; CHANGES_REQUESTED) rd="${RED}✘ changes requested${R}";; REVIEW_REQUIRED) rd="${YEL}◔ review required${R}";; *) rd="${GRY}◔ no approval yet${R}";; esac
+  case "$mg" in MERGEABLE) mg="${GRN}✔ mergeable${R}";; CONFLICTING) mg="${RED}✘ conflicts${R}";; *) mg="${GRY}… mergeability unknown${R}";; esac
+  printf '\n  %s   %s   %s%s%s\n' "$rd" "$mg" "${GRY}" "$ms" "${R}"
+  local req; req=$(jq -r '[.reviewRequests[] | (.login // .name // .slug)] | join(", ")' <<<"$pr")
+  [ -n "$req" ] && printf '  %swaiting on:%s %s\n' "${GRY}" "${R}" "$req"
+
+  rule "CI"
+  local ci; ci=$(jq -c '[.statusCheckRollup[] | {n: (.name // .context), c: ((.conclusion // .state // .status // "") | ascii_downcase)}]
+    | {ok: (map(select(.c|test("success|neutral|skipped"))) | length),
+       bad: map(select(.c|test("failure|error|timed_out|cancelled|action_required|startup_failure"))),
+       wait: map(select(.c|test("in_progress|queued|pending|waiting|expected|requested")))}' <<<"$pr")
+  local ok bad wait total
+  ok=$(jq -r .ok <<<"$ci"); bad=$(jq -r '.bad|length' <<<"$ci"); wait=$(jq -r '.wait|length' <<<"$ci"); total=$((ok + bad + wait))
+  if [ "$total" -eq 0 ]; then printf '  %sno checks reported%s\n' "${GRY}" "${R}"
+  else
+    local w gw rw yw bar=""
+    w=$(( $(cols) - 4 )); gw=$(( ok * w / total )); rw=$(( bad * w / total )); yw=$(( w - gw - rw ))
+    [ "$gw" -gt 0 ] && bar+="${GRN}$(printf '█%.0s' $(seq 1 "$gw"))"
+    [ "$rw" -gt 0 ] && bar+="${RED}$(printf '█%.0s' $(seq 1 "$rw"))"
+    [ "$yw" -gt 0 ] && bar+="${YEL}$(printf '▒%.0s' $(seq 1 "$yw"))"
+    printf '  %s%s\n' "$bar" "${R}"
+    if [ "$bad" -eq 0 ] && [ "$wait" -eq 0 ]; then printf '  %s✔ all %s checks passed%s\n' "${GRN}" "$ok" "${R}"
+    else printf '  %s✔ %s passed%s   %s✘ %s failed%s   %s● %s running%s\n' "${GRN}" "$ok" "${R}" "${RED}" "$bad" "${R}" "${YEL}" "$wait" "${R}"; fi
+    jq -r '.bad[] | .n' <<<"$ci" | while read -r c; do printf '    %s✘%s %s\n' "${RED}" "${R}" "$c"; done
+    jq -r '.wait[] | .n' <<<"$ci" | while read -r c; do printf '    %s●%s %s%s%s\n' "${YEL}" "${R}" "${GRY}" "$c" "${R}"; done
+  fi
+
+  rule "Reviews"
+  [ "$(jq '.latestReviews | length' <<<"$pr")" -eq 0 ] && printf '  %snone yet%s\n' "${GRY}" "${R}"
+  jq -r '.latestReviews[] | [.author.login, .state, .submittedAt] | @tsv' <<<"$pr" | while IFS=$'\t' read -r who st at; do
+    case "$st" in APPROVED) ic="${GRN}✔ approved${R}";; CHANGES_REQUESTED) ic="${RED}✘ changes${R}";; COMMENTED) ic="${BLU}◆ commented${R}";; *) ic="${GRY}$st${R}";; esac
+    printf '  %s%-20s%s %s  %s%s%s\n' "${B}" "$who" "${R}" "$ic" "${GRY}" "$(ago "$at")" "${R}"
+  done
+
+  local repo threads nthreads
+  repo=$(gh repo view --json owner,name -q '.owner.login + " " + .name' 2>/dev/null)
+  threads=$(gh api graphql -F owner="${repo% *}" -F name="${repo#* }" -F n="$n" -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved isOutdated path line comments(first:30){totalCount nodes{author{login} body createdAt}}}}}}}' \
+    --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not)]' 2>/dev/null || echo '[]')
+  nthreads=$(jq length <<<"$threads")
+  if [ "$nthreads" -gt 0 ]; then rule "Unresolved threads ($nthreads)"; else rule "Unresolved threads"; printf '  %s✔ none%s\n' "${GRN}" "${R}"; fi
+  jq -c '.[]' <<<"$threads" | while read -r t; do
+    local path line who at cnt out
+    path=$(jq -r .path <<<"$t"); line=$(jq -r '.line // "–"' <<<"$t"); cnt=$(jq -r .comments.totalCount <<<"$t")
+    out=$(jq -r 'if .isOutdated then " · outdated" else "" end' <<<"$t")
+    who=$(jq -r '.comments.nodes[-1].author.login' <<<"$t"); at=$(jq -r '.comments.nodes[-1].createdAt' <<<"$t")
+    printf '\n  %s%s%s:%s%s%s  %s%s msg · last %s %s%s%s\n' "${CYN}" "${path##*/}" "${R}" "${YEL}" "$line" "${R}" "${GRY}" "$cnt" "$who" "$(ago "$at")" "$out" "${R}"
+    printf '  %s%s%s\n' "${GRY}" "$path" "${R}"
+    jq -r ".comments.nodes[0].body | $clean" <<<"$t" | wrap "    " 4
+  done
+
+  rule "Recent comments"
+  local cm; cm=$(jq -c '[.comments[] | select(.author.login | test("^(linear|github-actions|vercel|codecov)") | not)] | .[-4:] | .[]' <<<"$pr")
+  [ -z "$cm" ] && printf '  %snone%s\n' "${GRY}" "${R}"
+  while read -r c; do
+    [ -z "$c" ] && continue
+    printf '\n  %s%s%s %s%s%s\n' "${B}" "$(jq -r .author.login <<<"$c")" "${R}" "${GRY}" "$(ago "$(jq -r .createdAt <<<"$c")")" "${R}"
+    jq -r ".body | $clean" <<<"$c" | wrap "    " 3
+  done <<<"$cm"
+}
+
+trap 'tput cnorm 2>/dev/null' EXIT
+tput civis 2>/dev/null
+while :; do
+  out=$(render 2>&1)
+  clear
+  printf '%s\n\n%s↻ %s · every %ss   r refresh · o open in browser · q quit%s\n' "$out" "${GRY}" "$(date +%H:%M:%S)" "$every" "${R}"
+  if read -rsn1 -t "$every" key; then
+    case "$key" in
+      q) exit 0 ;;
+      o) gh pr view --web >/dev/null 2>&1 ;;
+    esac
+  fi
+done
