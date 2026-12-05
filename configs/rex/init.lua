@@ -155,7 +155,7 @@ local function in_vim(ctx)
   local p = rex.block.call(terminal, "process", { block_id = ctx.block_id })
   local fg = p and p.foreground
   if not fg then return false end
-  local name = (fg.argv0 or fg.name or ""):gsub("^.*/", "")
+  local name = (fg.argv0 or fg.name or ""):gsub("^.*[/\\]", ""):gsub("%.[eE][xX][eE]$", ""):lower()
   return name:match("^g?n?vim?x?$") ~= nil or name == "view" or name == "fzf"
     or name:match("^l?n?vimdiff$") ~= nil
 end
@@ -210,17 +210,39 @@ rex.action{
 rex.bind(P .. "shift+d", "dev_layout")
 rex.bind(P .. "g", "quick_layout")
 
--- Browser openers and popups (tmux: P T W J). The scripts run on the machine of
--- this init.lua, so P/T need the pane's path to exist locally.
-local scripts = os.getenv("HOME") .. "/.tmux/scripts/"
-local function run_script(name)
-  return function(ctx)
-    local r = rex.exec({ scripts .. name, process_dir(ctx) }, { timeout = 20 })
-    if r and not r.ok then error((r.stderr ~= "" and r.stderr) or (name .. " failed"), 0) end
-  end
+-- Browser openers (tmux: P T). Pure Lua + git/gh + the client's own URL opener,
+-- so they work on macOS, Linux and Windows. git/gh run on the machine of this
+-- init.lua, so the pane's directory must exist there (true for local sessions).
+local home = os.getenv("HOME") or os.getenv("USERPROFILE")
+
+local function git(dir, ...)
+  local r = rex.exec({ "git", "-C", dir, ... }, { timeout = 10 })
+  if r and r.ok then return (r.stdout:gsub("%s+$", "")) end
 end
-rex.action{ name = "open_pr", title = "Open GitHub PR for Branch", run = run_script("open_pr.sh") }
-rex.action{ name = "open_linear", title = "Open Linear Ticket for Branch", run = run_script("open_linear.sh") }
+
+rex.action{
+  name = "open_pr", title = "Open GitHub PR for Branch",
+  run = function(ctx)
+    local dir = focused_dir(ctx)
+    if not git(dir, "rev-parse", "--show-toplevel") then error("not a git repository: " .. dir, 0) end
+    local r = rex.exec({ "gh", "pr", "view", "--json", "url", "-q", ".url" }, { cwd = dir, timeout = 20 })
+    if not r or not r.ok or r.stdout == "" then
+      error("no PR for this branch" .. ((r and r.stderr ~= "") and (": " .. r.stderr) or ""), 0)
+    end
+    rex.client.queue("client.url.open", { url = (r.stdout:gsub("%s+$", "")) })
+  end,
+}
+
+rex.action{
+  name = "open_linear", title = "Open Linear Ticket for Branch",
+  run = function(ctx)
+    local branch = git(focused_dir(ctx), "branch", "--show-current")
+    if not branch or branch == "" then error("not on a git branch", 0) end
+    local ticket = branch:match("%a+%-%d+")
+    if not ticket then error("no ticket ID in branch: " .. branch, 0) end
+    rex.client.queue("client.url.open", { url = "https://linear.app/nest/issue/" .. ticket:upper() })
+  end,
+}
 rex.bind(P .. "shift+p", "open_pr")
 rex.bind(P .. "shift+t", "open_linear")
 
@@ -235,13 +257,35 @@ local function popup(ctx, command, w, h)
   }
   if err ~= nil then error(err, 0) end
 end
+-- W is still the tmux bash script (macOS/Linux only).
 rex.action{
   name = "dev_dashboard", title = "Worktree Dev Server Dashboard",
-  run = function(ctx) popup(ctx, { scripts .. "dev_dashboard.sh", process_dir(ctx) }, 0.6, 0.6) end,
+  run = function(ctx)
+    popup(ctx, { home .. "/.tmux/scripts/dev_dashboard.sh", process_dir(ctx) }, 0.6, 0.6)
+  end,
 }
+
+-- J: today's daily note in a floating nvim, created from the template if missing.
+-- Pure Lua so it works on Windows too; the vault is ~/dev/notes on this machine.
 rex.action{
   name = "daily_note", title = "Open Today's Daily Note",
-  run = function(ctx) popup(ctx, { scripts .. "daily_note.sh" }, 0.7, 0.8) end,
+  run = function(ctx)
+    local dir = (os.getenv("OBSIDIAN_VAULT") or (home .. "/dev/notes")) .. "/03 - Daily Notes"
+    local today = os.date("%Y-%m-%d")
+    local found
+    local r = rex.exec({ "git", "-C", dir, "ls-files", "--others", "--cached", "--", today .. "*.md" }, { timeout = 10 })
+    if r and r.ok then found = r.stdout:match("[^\r\n]+") end
+    local path = found and (dir .. "/" .. found) or (dir .. "/" .. today .. ".md")
+    if not found then
+      local f = io.open(path, "r")
+      if f then f:close() else
+        f = assert(io.open(path, "w"))
+        f:write("## Notes\n\n---\n\n## Tasks\n\n- [ ] Initial\n")
+        f:close()
+      end
+    end
+    popup(ctx, { os.getenv("EDITOR") or "nvim", path }, 0.7, 0.8)
+  end,
 }
 rex.bind(P .. "shift+w", "dev_dashboard")
 rex.bind(P .. "shift+j", "daily_note")
