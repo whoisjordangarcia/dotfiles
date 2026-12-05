@@ -247,3 +247,22 @@ rex.action{
   end,
 }
 rex.bind(P .. "shift+j", "daily_note")
+
+-- ═══ Resume rules ═══════════════════════════════════════════════════════════
+-- Neither reports a resume command, so Rex detects them in the foreground and
+-- relaunches the same command line in the same directory after a restart.
+rex.set("resume.trust.lazygit", { command = { "lazygit" }, detect = true })
+
+-- Bare nvim, and nvim with files/dirs under home (e.g. "nvim .", "nvim a.lua").
+-- -c is kept so the diff side pane (nvim . -c DiffviewBranchOpen) comes back;
+-- -S is refused: it runs a session file as a script.
+rex.set("resume.trust.nvim", {
+  command = { "nvim" },
+  flags   = { ["-c"] = { "keep", values = 1 } },
+  detect  = true,
+})
+rex.set("resume.trust.nvim_files", {
+  command = { "nvim", rex.match.under("~") },
+  flags   = { ["-c"] = { "keep", values = 1 }, ["-S"] = "refuse" },
+  detect  = true,
+})
