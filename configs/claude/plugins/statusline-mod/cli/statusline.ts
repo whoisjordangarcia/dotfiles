@@ -5,14 +5,21 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 import { collectBaseRef, collectBranchDiff, collectCi, collectGit, collectNodeApps, collectPr, osc8Supported } from '../hooks/statusline/collect.ts'
-import { fromPayload } from '../hooks/statusline/payload.ts'
+import { fromPayload, slashPath } from '../hooks/statusline/payload.ts'
 import { ciGlyph, render } from '../hooks/statusline/render.ts'
 import type { Io, Shared, State } from '../hooks/statusline/types.ts'
 
+const WINDOWS = process.platform === 'win32'
+// Windows has no /tmp: Node would resolve it to C:\tmp on whatever drive the session is on. %TEMP% is
+// what Git Bash calls /tmp, and what the mod writes its state under (register.tsx).
+const TMP = WINDOWS ? slashPath(process.env.TEMP || tmpdir()) : '/tmp'
+
 const io: Io = {
+  windows: WINDOWS,
   run: async (argv, cwd) => {
     try {
       return { exitCode: 0, stdout: execFileSync(argv[0]!, argv.slice(1), { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) }
@@ -33,8 +40,8 @@ const write = (file: string, text: string) => {
   renameSync(`${file}.${process.pid}`, file)
 }
 
-const PR_DIR = '/tmp/claude-statusline-pr-cache'
-const GIT_DIR = '/tmp/claude-statusline-git-cache'
+const PR_DIR = `${TMP}/claude-statusline-pr-cache`
+const GIT_DIR = `${TMP}/claude-statusline-git-cache`
 
 async function fetchPr(cwd: string, branch: string, file: string) {
   const p = await collectPr(io, cwd, branch)
@@ -73,7 +80,8 @@ const state: State = { ...fromPayload(input, process.env.CLAUDE_EFFORT ?? ''), b
 // ai-stats reads plan limits from the whole payload; one history line per 5 minutes at most.
 // Either window alone counts: Claude Code 2.1.325 sends seven_day without five_hour.
 if (state.rate5h.pct !== -1 || state.rate7d.pct !== -1) {
-  const stats = `${process.env.XDG_CACHE_HOME || `${process.env.HOME}/.cache`}/ai-stats`
+  // PowerShell, which runs the statusLine on Windows, sets no HOME.
+  const stats = `${process.env.XDG_CACHE_HOME || `${process.env.HOME || homedir()}/.cache`}/ai-stats`
   write(`${stats}/statusline.json`, raw)
   if (age(`${stats}/limits.log`) >= 300) appendFileSync(`${stats}/limits.log`, `${now} ${state.rate5h.pct} ${state.rate7d.pct}\n`)
 }
@@ -81,9 +89,10 @@ if (state.rate5h.pct !== -1 || state.rate7d.pct !== -1) {
 const cwd = state.cwd
 let shared: Shared | undefined
 const sid = typeof input.session_id === 'string' ? input.session_id : ''
-if (sid && existsSync(`/tmp/statusline-mod/${sid}.state`)) {
+const stateFile = `${TMP}/statusline-mod/${sid}.state`
+if (sid && existsSync(stateFile)) {
   try {
-    const s = JSON.parse(readFileSync(`/tmp/statusline-mod/${sid}.state`, 'utf8')) as Shared
+    const s = JSON.parse(readFileSync(stateFile, 'utf8')) as Shared
     if (s.cwd === cwd) shared = s
   } catch {
     // Mid-write: collect this run instead.
@@ -91,7 +100,7 @@ if (sid && existsSync(`/tmp/statusline-mod/${sid}.state`)) {
 }
 
 // A spinner only ticks while its file does; a session killed mid-reply mustn't leave one spinning.
-if (shared?.speed?.spin && age(`/tmp/statusline-mod/${sid}.state`) > 3) shared.speed = { rate: shared.speed.rate }
+if (shared?.speed?.spin && age(stateFile) > 3) shared.speed = { rate: shared.speed.rate }
 // The mod draws running dev servers and the PR above the prompt, so the line leaves them out.
 if (shared) Object.assign(state, shared, { nodeApps: [], pr: undefined, ci: '' })
 else if (cwd && existsSync(cwd)) {
@@ -125,7 +134,7 @@ else if (cwd && existsSync(cwd)) {
       state.ci = readFileSync(`${prFile}_ci`, 'utf8')
     }
   }
-  const nodeFile = `/tmp/claude-statusline-node-cache/${key}_node`
+  const nodeFile = `${TMP}/claude-statusline-node-cache/${key}_node`
   if (existsSync(`${cwd}/package.json`) || existsSync(nodeFile)) {
     if (age(nodeFile) >= 30) write(nodeFile, (await collectNodeApps(io, cwd)).join(' '))
     state.nodeApps = readFileSync(nodeFile, 'utf8').split(' ').filter(Boolean)
@@ -147,7 +156,8 @@ const cols = Number(process.env.STATUSLINE_COLS || 0) || (termCols > 2 ? termCol
 process.stdout.write(
   render(state, {
     cols,
-    oneLine: !!process.env.STATUSLINE_ONE_LINE,
+    // --one-line is the flag form, for a statusLine command run without a POSIX shell (Windows).
+    oneLine: !!process.env.STATUSLINE_ONE_LINE || process.argv.includes('--one-line'),
     osc8,
     hideModelRegex: process.env.STATUSLINE_HIDE_MODEL_REGEX ?? 'Opus 4\\.8.*1M',
     now,

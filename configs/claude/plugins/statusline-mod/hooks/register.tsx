@@ -2,13 +2,15 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { appRows, collectBaseRef, collectBranchDiff, collectCi, collectGit, collectPr, nodeAppsIn, osc8Supported, scanListeners } from './statusline/collect'
+import { slashPath } from './statusline/payload'
 import { appLabel, ciGlyph, nodeAppUrl, truncate } from './statusline/render'
 import type { Apps, PrRow } from '../types'
 import type { Io, Shared } from './statusline/types'
 
 // The statusLine command (cli/statusline.ts) renders each run from its own payload plus this file, so
 // the slow parts (git, gh, lsof) and tok/s never hold it up: /tmp/statusline-mod/<session id>.state.
-const DIR = '/tmp/statusline-mod'
+// On Windows it is %TEMP%/statusline-mod, the folder cli/statusline.ts reads there (set at session start).
+const dir = () => `${mod.tmp}/statusline-mod`
 
 const apps = atom({ plugin: 'statusline-mod', key: 'apps' } as const, [] as Apps)
 const prRow = atom({ plugin: 'statusline-mod', key: 'pr' } as const, null as PrRow | null)
@@ -22,13 +24,11 @@ const POLL_MS = 1000
 
 // Collected once for every session on the machine, per checkout (and branch) where the answer depends on
 // one: with dozens of sessions open, each running its own git and lsof was most of the machine's load.
-const SHARED = `${DIR}/shared`
-
 /** `collect`'s value as some session last stored it under `key`, collecting afresh once it is `ttl` old.
  * A stale entry is re-stamped before collecting, so the other sessions keep reading it meanwhile
  * instead of all collecting at once. */
 async function shared<T>($: EngineInterface, key: string, ttl: number, collect: () => Promise<T>): Promise<T> {
-  const path = `${SHARED}/${encodeURIComponent(key)}.json`
+  const path = `${dir()}/shared/${encodeURIComponent(key)}.json`
   const now = await $.clock.now()
   let held: { at: number; value: T } | undefined
   try {
@@ -51,6 +51,8 @@ const CHARS_PER_TOKEN = 4
 
 const mod = {
   id: '',
+  windows: false,
+  tmp: '/tmp',
   // speed starts empty, not absent: the statusLine then holds its tok/s row from the first draw.
   shared: { cwd: '', baseRef: '', ci: '', nodeApps: [], speed: {} } as Shared,
   fetched: { git: -Infinity, diff: -Infinity, base: -Infinity, pr: -Infinity, ci: -Infinity, node: -Infinity, osc8: -Infinity },
@@ -67,6 +69,7 @@ const mod = {
 
 function ioFor($: EngineInterface): Io {
   return {
+    windows: mod.windows,
     run: async (argv, cwd) => {
       try {
         const r = await $.process.run(argv, { cwd, timeoutMs: 15_000 })
@@ -83,7 +86,7 @@ async function write($: EngineInterface) {
   const text = JSON.stringify(mod.shared)
   if (!mod.id || text === mod.written) return
   mod.written = text
-  await $.fs.write(`${DIR}/${mod.id}.state`, text)
+  await $.fs.write(`${dir()}/${mod.id}.state`, text)
 }
 
 async function refresh($: EngineInterface) {
@@ -93,7 +96,7 @@ async function refresh($: EngineInterface) {
     const io = ioFor($)
     const now = await $.clock.now()
     const s = mod.shared
-    const cwd = await $.session.cwd()
+    const cwd = slashPath(await $.session.cwd())
     if (cwd !== s.cwd) {
       s.cwd = cwd
       mod.fetched = { ...mod.fetched, git: -Infinity, diff: -Infinity, base: -Infinity, pr: -Infinity, ci: -Infinity, node: -Infinity }
@@ -176,6 +179,9 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     mod.id = await $.session.id()
+    // OS is Windows_NT in every Windows process and unset elsewhere.
+    mod.windows = (await $.env.get('OS')) === 'Windows_NT'
+    if (mod.windows) mod.tmp = slashPath((await $.env.get('TEMP')) || (await $.env.get('TMP')) || 'C:/Windows/Temp')
     await refresh($)
     $.clock.every(POLL_MS, () => void refresh($))
     return result
@@ -254,7 +260,9 @@ export const register: Register = on => {
     const pr = await read($, prRow)
     if (e.props.hasSurvey || (!rows.length && !pr)) return next(e)
     const { Box, Button, Link, Text } = $.ui.resolve(e)
-    const open = (url: string) => () => void $.process.run(['open', url])
+    // Windows has no `open`; url.dll hands the URL to the default browser with no shell parsing its `&`s.
+    const open = (url: string) => () =>
+      void $.process.run(mod.windows ? ['rundll32.exe', 'url.dll,FileProtocolHandler', url] : ['open', url])
     const status = pr && prStatus(pr)
     const ci = pr?.ci && CI[pr.ci]
     // PR titles read `feat(NES-1234): description`: the ticket leads the row and the conventional prefix is dropped.

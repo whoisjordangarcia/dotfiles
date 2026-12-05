@@ -358,3 +358,42 @@ test('counts the conversation\'s comments by people, leaving bots out, once ever
   expect(json).toContain('"💬 2"')
   expect(json).not.toContain('unresolved')
 })
+
+test('on Windows: state under %TEMP%, a backslash cwd matched as C:/..., servers found through PowerShell, a press opens through url.dll', async ($, on) => {
+  mock.clock(on)
+  const files = new Map<string, string>()
+  const opened: string[] = []
+  const env: Record<string, string> = { OS: 'Windows_NT', TEMP: 'C:\Users\me\AppData\Local\Temp' }
+  on('session.start', () => ({ cwd: 'C:\work\shop' }) as never)
+  on('session.id', () => ({ value: 'sid' }) as never)
+  on('session.cwd', () => ({ value: 'C:\work\shop' }) as never)
+  on('env.get', (_$, e) => {
+    const { name, key } = e as { name?: string; key?: string }
+    return { value: env[name ?? key ?? ''] } as never
+  })
+  on('fs.write', (_$, e) => {
+    const { path, text } = e as { path: string; text: string }
+    files.set(path, text)
+    return { value: undefined } as never
+  })
+  on('fs.read', () => { throw new Error('ENOENT') })
+  on('fs.exists', (_$, e) => ({ value: ['C:/work/shop/package.json'].includes((e as { path: string }).path) }) as never)
+  on('process.run', (_$, e) => {
+    const argv = (e as { argv: string[] }).argv
+    if (argv[0] === 'rundll32.exe') opened.push(argv[2]!)
+    // npm's shim runs the server by an absolute path into the project; another project's server is left out.
+    const stdout = argv[0] === 'powershell.exe'
+      ? '5173\t"C:\Program Files\nodejs\node.exe" "c:\work\shop\node_modules\.bin\\..\vite\bin\vite.js"\r\n4000\tnode C:\other\server.js\r\n'
+      : ''
+    return { value: { exitCode: stdout ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  on('ui.render', { component: 'AbovePrompt' }, () => ({ type: 'Text', children: [] }) as never)
+
+  await $.session.start({ cwd: 'C:\work\shop' } as never)
+  const state = JSON.parse(files.get('C:/Users/me/AppData/Local/Temp/statusline-mod/sid.state') ?? 'null')
+  expect(state?.cwd).toBe('C:/work/shop')
+  expect(state?.nodeApps).toEqual(['shop:5173'])
+  expect([...files.keys()].some(p => p.startsWith('/tmp/'))).toBe(false)
+  await $.ui.press({ plugin: 'statusline-mod', key: 'app:shop' } as never)
+  expect(opened).toEqual(['http://localhost:5173'])
+})
