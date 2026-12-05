@@ -12,6 +12,25 @@ case "$OSTYPE" in
 msys* | cygwin*) export MSYS=winsymlinks:nativestrict CYGWIN=winsymlinks:nativestrict ;;
 esac
 
+# Windows only: stop before anything is moved or deleted if `ln -s` cannot work. Without this, link_file's
+# Backup/Override branches and the setup scripts' `rm` would remove the existing config and only then fail to link.
+require_native_symlinks() {
+	case "$OSTYPE" in
+	msys* | cygwin*) ;;
+	*) return 0 ;;
+	esac
+	[[ "${_DOT_NATIVE_SYMLINKS_OK:-}" == "1" ]] && return 0
+	local probe
+	probe=$(mktemp -d)
+	touch "$probe/target"
+	if ! ln -s "$probe/target" "$probe/link" 2>/dev/null; then
+		rm -rf "$probe"
+		fail "Cannot create symlinks: turn on Developer Mode in Settings > System > For developers, then run this again"
+	fi
+	rm -rf "$probe"
+	_DOT_NATIVE_SYMLINKS_OK=1
+}
+
 # Resolve a path from a git worktree to the equivalent path in the main repo.
 # Prevents symlinks from pointing into worktrees that may be deleted later.
 _resolve_to_main_worktree() {
@@ -47,6 +66,8 @@ link_file() {
 	if [ -d "$source" ]; then
 		type="directory"
 	fi
+
+	require_native_symlinks
 
 	# Check if target is a symlink first (including broken symlinks)
 	if [ -L "$target" ]; then

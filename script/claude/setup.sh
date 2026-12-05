@@ -17,10 +17,23 @@ source "$SCRIPT_DIR/../common/bioprompt.sh"
 dot_export_env
 debug "Claude environment: $DOT_ENV"
 
+IS_WINDOWS=0
+case "$OSTYPE" in
+msys* | cygwin*) IS_WINDOWS=1 ;;
+esac
+
+# Fails before link_file moves the live settings.json aside below.
+require_native_symlinks
+
 # Install Claude Code CLI if not present
 if ! command -v claude &>/dev/null; then
 	step "Installing Claude Code"
-	curl -fsSL https://claude.ai/install.sh | bash
+	if [[ "$IS_WINDOWS" == "1" ]]; then
+		powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://claude.ai/install.ps1 | iex"
+		export PATH="$HOME/.local/bin:$PATH"
+	else
+		curl -fsSL https://claude.ai/install.sh | bash
+	fi
 else
 	debug "Claude Code already installed"
 fi
@@ -48,12 +61,13 @@ link_file "$SCRIPT_DIR/../../configs/claude/themes/" "$HOME/.claude/themes" "dir
 link_file "$SCRIPT_DIR/../../configs/claude/plugins/statusline-mod/cli/statusline.sh" "$HOME/.claude/statusline.sh"
 
 # settings.json is a SYMLINK to a dedicated, complete per-environment file
-# (configs/claude/settings.work.json or settings.personal.json; no merge), so the
-# repo and the live file can't drift. Claude Code writes through the link (plugin
-# toggles, /model, effort land in the repo file and show up in `git status`);
-# it doesn't replace it with a regular file. A pre-existing copy is handled by
-# link_file per DOT_SYMLINK_MODE (backup/override/skip).
-link_file "$REPO_DIR/configs/claude/settings.${DOT_ENV}.json" "$HOME/.claude/settings.json"
+# (configs/claude/settings.work.json, settings.personal.json, or settings.windows.json
+# under Git Bash; no merge — see dot_claude_settings_name), so the repo and the live
+# file can't drift. Claude Code writes through the link (plugin toggles, /model,
+# effort land in the repo file and show up in `git status`); it doesn't replace it
+# with a regular file. A pre-existing copy is handled by link_file per
+# DOT_SYMLINK_MODE (backup/override/skip).
+link_file "$REPO_DIR/configs/claude/$(dot_claude_settings_name "$DOT_ENV").json" "$HOME/.claude/settings.json"
 # settings.json names "./settings.schema.json" as its $schema.
 link_file "$SCRIPT_DIR/../../configs/claude/settings.schema.json" "$HOME/.claude/settings.schema.json"
 
@@ -69,8 +83,10 @@ if [ "$DOT_ENV" = "personal" ]; then
 		debug "Vercel MCP already registered"
 	fi
 	# Literal ${TAVILY_API_KEY}: Claude Code expands it at launch from the env .zshrc.sec exports,
-	# so the key never lands in ~/.claude.json.
-	if ! claude mcp get tavily &>/dev/null; then
+	# so the key never lands in ~/.claude.json. Not on Windows: nothing there exports that key (no zsh).
+	if [[ "$IS_WINDOWS" == "1" ]]; then
+		debug "Skipping Tavily MCP on Windows"
+	elif ! claude mcp get tavily &>/dev/null; then
 		claude mcp add-json --scope user tavily \
 			'{"command":"npx","args":["-y","tavily-mcp@latest"],"env":{"TAVILY_API_KEY":"${TAVILY_API_KEY}"}}'
 		success "Registered Tavily MCP"
