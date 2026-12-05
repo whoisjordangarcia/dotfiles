@@ -1,0 +1,27 @@
+{
+  "_comment": "Installable apps that WinUtil's applications.json lacks. Same format; winget IDs checked with `winget show --id <id> -e`.",
+  "fancontrol": {
+    "category": "Pro Tools",
+    "content": "FanControl",
+    "description": "Fan curves for case and CPU fans from any sensor, including the GPU.",
+    "link": "https://getfancontrol.com/",
+    "winget": "Rem0o.FanControl",
+    "foss": true
+  },
+  "librehardwaremonitor": {
+    "category": "Pro Tools",
+    "content": "LibreHardwareMonitor",
+    "description": "Open-source monitor for temperatures, fan speeds, voltages and clocks.",
+    "link": "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor",
+    "winget": "LibreHardwareMonitor.LibreHardwareMonitor",
+    "foss": true
+  },
+  "zebar": {
+    "category": "Utilities",
+    "content": "Zebar",
+    "description": "Customizable status bar from the GlazeWM authors.",
+    "link": "https://github.com/glzr-io/zebar",
+    "winget": "glzr-io.zebar",
+    "foss": true
+  }
+}

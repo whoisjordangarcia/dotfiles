@@ -20,7 +20,7 @@ These dotfiles are actively used across five environments:
 | **Work laptop** | macOS | `mac` / work | Work environment — work git email, rift WM + SketchyBar |
 | **Personal laptop** | Arch Linux (omarchy) | `linux_omarchy` / personal | Omarchy base + dotfiles CLI/dev layer (omarchy-safe subset — see Omarchy notes) |
 | **LXC containers** | Ubuntu/Debian (homelab) | `linux_server` | Lightweight — tmux, neovim, zsh, git only (no desktop/GUI components) |
-| **Desktop PC** | Windows (Git Bash) | `windows` / personal | Ryzen 9 5900X + RTX 4090. Planned curated subset (today only the `git` component is wired up; never run on Windows yet): Git/CLI, Claude/agents, glazeWM + Windows Terminal, Windows tweaks, hardware tooling. No zsh, tmux, ghostty, neovim or starship. Design: `docs/windows-native.md` |
+| **Desktop PC** | Windows (Git Bash) | `windows` / personal | Ryzen 9 5900X + RTX 4090. Curated subset still being built (Git/CLI and Claude/agents modules exist; glazeWM + Windows Terminal, Windows tweaks and hardware tooling are planned). No zsh, tmux, ghostty, neovim or starship. Design: `docs/windows-native.md` |
 
 > [!IMPORTANT]
 > `script/` also carries `linux_fedora` and `linux_ubuntu` profiles. **Nothing runs them.** Don't infer
@@ -525,9 +525,9 @@ at the start of your `status-right` value. It produces no visible output — it 
 
 ### Windows (Git Bash)
 
-The `windows` profile targets the Ryzen 9 5900X + RTX 4090 desktop PC. It is a *planned* curated subset: today only
-the `git` component is wired up, `bootstrap.ps1`, the tweak modules, the hardware group and the BIOS audit do not exist
-yet, and nothing here has ever run on a Windows machine. Design and rollout: `docs/windows-native.md`.
+The `windows` profile targets the Ryzen 9 5900X + RTX 4090 desktop PC. It is a curated subset still being built:
+`bootstrap.ps1` and the Git/CLI and Claude/agents modules exist, but the tweak modules, the hardware group and the BIOS
+audit do not. Design, rollout and what has really run: `docs/windows-native.md`.
 
 - **Profile slot**: `detect_system` in `bin/dot` maps `OSTYPE=msys*|cygwin*` to `windows`, which selects
   `script/windows_installation.sh` and `script/windows_components.sh`.
@@ -537,13 +537,13 @@ yet, and nothing here has ever run on a Windows machine. Design and rollout: `do
 - **Native symlinks**: the guard in `script/common/symlink.sh` exports `MSYS`/`CYGWIN=winsymlinks:nativestrict` so
   `ln -s` makes real NTFS symlinks or fails loudly instead of silently copying. It needs Windows Developer Mode, and
   because it lives in `symlink.sh` it applies to `dot -i`, `dot run`, `dot -m` and a directly-run `setup.sh` alike.
-- **What is tested off-Windows**: only detection and structure (`bash script/windows_test.sh`). Registry, winget and
-  hardware behaviour does not exist yet and will need a manual run on the PC.
-- **Known risks for the next plan**:
-  - `script/git/setup.sh` runs `rm -f ~/.gitconfig` first, which destroys an existing config. It is reachable today via
-    `bin/dot --system windows -i`.
-  - Its template hardcodes `pager = bat` and `editor = nvim`, but neovim is excluded on Windows.
-  - CI (`.github/workflows/test.yml`) has never been executed by a runner.
+  `require_native_symlinks` stops a module before it moves or deletes anything if links cannot be created.
+- **`python3`**: only works after `script/python/windows/setup.sh`. The Store stubs just print an error, and python.org's
+  build has no `python3.exe`, so the module copies `python.exe` and sets `PYTHONUTF8=1`.
+- **Native `jq.exe` writes CRLF**: `$(jq -r ...)` keeps a trailing `\r` in Git Bash; use `jq -b`.
+- **Tests**: `bash script/windows_test.sh` runs on any OS. `./bin/dot test` is not green on Windows yet; which suites fail
+  and why is in `docs/windows-native.md`.
+- **CI** (`.github/workflows/test.yml`) has never been executed by a runner.
 
 ### VPN Split Tunneling (AirVPN + WireGuard)
 
