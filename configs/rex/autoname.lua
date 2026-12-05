@@ -1,8 +1,9 @@
 -- autoname.lua — tmux-style automatic tab names for Rex (port of
 -- configs/tmux/scripts/smart_window_name.sh).
 --
---   shell prompt      → repo name (inside a dev root) or the directory's basename
---   running program   → cmd:repo, e.g. claude:dotfiles, nvim:notes
+--   shell prompt (new tab, or after a cd) → the repo name inside a dev root,
+--                                           else the folder's basename
+--   a program running                      → label cleared, so Rex's own name shows
 --
 -- Only tabs still wearing Rex's default label ("Window 1a2b3c4d") or a label this
 -- script set are renamed, so a manual rename sticks — like tmux's allow-rename off.
@@ -77,68 +78,107 @@ local function repo_name(path)
   return name
 end
 
-local function program(fg)
-  local argv0 = (fg.argv0 or fg.name or ""):match("^(%S+)") or ""
-  local n = base(argv0):gsub("^%-", ""):gsub("%.[eE][xX][eE]$", "")
-  if n:find("claude", 1, true) or (fg.name or ""):match("^%d+%.%d+%.%d+$") then return "claude" end
-  return n
+-- Name for a directory: the repo inside a dev root, else the folder's basename.
+local function label_for_dir(dir)
+  return truncate(repo_name(dir) or base(dir))
 end
 
-local function label_for(block_id)
-  local p = rex.block.call(terminal, "process", { block_id = block_id })
-  if not p then return nil end
-  local fg = p.foreground or {}
-  local cwd = fg.cwd
-  for _, a in ipairs(p.ancestors or {}) do cwd = cwd or a.cwd end
-  if not cwd then return nil end
-  local cmd = program(fg)
-  local repo = repo_name(cwd)
-  if cmd ~= "" and not shells[cmd:lower()] then
-    return truncate(repo and (cmd .. ":" .. repo) or cmd)
-  end
-  return truncate(repo or base(cwd))
+local function is_shell(fg)
+  local n = base(((fg or {}).argv0 or (fg or {}).name or ""):match("^(%S*)") or "")
+  n = n:gsub("^%-", ""):gsub("%.[eE][xX][eE]$", ""):lower()
+  return n == "" or shells[n] == true
 end
 
-local function refresh(session_id)
+local function find_window(session_id, pred)
   local v = rex.call("session.view", { session_id = session_id })
-  if not v then return end
-  local dirty = false
-  for _, w in ipairs(v.windows or {}) do
-    local cur = w.label or ""
-    local ours = cur:match("^Window %x+$") or cur == "" or auto[w.window_id] == cur
-    if ours and w.focused_block_id then
-      local want = label_for(w.focused_block_id)
-      if want and want ~= cur then
-        rex.call("session.set_window_label", { session_id = session_id, window_id = w.window_id, label = want })
-        auto[w.window_id] = want
-        dirty = true
-      end
-    elseif not ours and auto[w.window_id] then
-      auto[w.window_id] = nil -- renamed by hand: hands off from now on
-      dirty = true
-    end
+  for _, w in ipairs((v and v.windows) or {}) do
+    if pred(w) then return w end
   end
-  if dirty then save() end
 end
 
--- Debounce per session: pwd/process/view events arrive in bursts.
-local pending = {}
-local function schedule(session_id)
-  if not session_id then return end
-  if pending[session_id] then pending[session_id]:cancel() end
-  pending[session_id] = rex.after(0.4, function()
-    pending[session_id] = nil
-    refresh(session_id)
+local function window_of_block(session_id, block_id)
+  return find_window(session_id, function(w)
+    for _, l in ipairs(w.layers or {}) do
+      for _, b in ipairs(l.blocks or {}) do
+        if b.block_id == block_id then return true end
+      end
+    end
   end)
 end
 
-for _, e in ipairs({ "terminal.pwd_changed", "terminal.process_changed", "window_created", "active_window_changed", "session_view_changed" }) do
-  rex.on(e, function(ctx) schedule(ctx.session_id) end)
+-- Ours = Rex's default label, or a name this script set. Anything else was set by hand.
+local function ours(w)
+  local cur = w.label or ""
+  return cur == "" or cur:match("^Window %x+$") ~= nil or auto[w.window_id] == cur
 end
+
+local function set_label(session_id, w, label)
+  if (w.label or "") ~= label then
+    rex.call("session.set_window_label", { session_id = session_id, window_id = w.window_id, label = label })
+  end
+  local mark = label ~= "" and label or nil
+  if auto[w.window_id] ~= mark then auto[w.window_id] = mark; save() end
+end
+
+-- Shell prompt in the tab's focused pane → folder name. A program running →
+-- clear the label so Rex's own generated name shows and keeps updating.
+local function sync(session_id, w, block_id, dir, fg)
+  if not w or w.focused_block_id ~= block_id then return end
+  if not ours(w) then
+    if auto[w.window_id] then auto[w.window_id] = nil; save() end
+    return
+  end
+  if is_shell(fg) then
+    if dir then set_label(session_id, w, label_for_dir(dir)) end
+  else
+    set_label(session_id, w, "")
+  end
+end
+
+local function process_of(block_id)
+  local p = rex.block.call(terminal, "process", { block_id = block_id })
+  if not p then return nil end
+  local cwd = (p.foreground or {}).cwd
+  for _, a in ipairs(p.ancestors or {}) do cwd = cwd or a.cwd end
+  return p.foreground, cwd
+end
+
+-- cd
+rex.on("terminal.pwd_changed", function(ctx, ev)
+  local fg = process_of(ctx.block_id)
+  sync(ctx.session_id, window_of_block(ctx.session_id, ctx.block_id), ctx.block_id, ev.pwd, fg)
+end)
+
+-- a program starts or returns to the prompt
+rex.on("terminal.process_changed", function(ctx, ev)
+  local fg, cwd = process_of(ctx.block_id)
+  sync(ctx.session_id, window_of_block(ctx.session_id, ctx.block_id), ctx.block_id, cwd, fg or ev.foreground)
+end)
+
+-- a new tab: the shell needs a moment before its directory can be read
+rex.on("window_created", function(ctx, ev)
+  local sid, wid = ctx.session_id, ev.window_id
+  rex.after(0.5, function()
+    local w = find_window(sid, function(x) return x.window_id == wid end)
+    if w and w.focused_block_id then
+      local fg, cwd = process_of(w.focused_block_id)
+      sync(sid, w, w.focused_block_id, cwd, fg)
+    end
+  end)
+end)
+
 rex.on("window_closed", function(ctx, ev)
   if auto[ev.window_id] then auto[ev.window_id] = nil; save() end
 end)
 
--- Name what's already open, in every session, at start.
+-- Put the tabs that are already open in the same state at start.
 local list = rex.call("session.list", {})
-for _, s in ipairs((list and list.sessions) or {}) do refresh(s.session_id) end
+for _, s in ipairs((list and list.sessions) or {}) do
+  local v = rex.call("session.view", { session_id = s.session_id })
+  for _, w in ipairs((v and v.windows) or {}) do
+    if w.focused_block_id then
+      local fg, cwd = process_of(w.focused_block_id)
+      sync(s.session_id, w, w.focused_block_id, cwd, fg)
+    end
+  end
+end
