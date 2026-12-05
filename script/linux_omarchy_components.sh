@@ -22,6 +22,7 @@ component_installation=(
 	zsh
 	vim
 	tmux
+	rex
 	zmx/linux
 	bat/linux
 	ghostty/linux

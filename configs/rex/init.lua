@@ -118,3 +118,130 @@ rex.bind("cmd+d", "split_worktree", { direction = "right" })
 rex.bind("cmd+shift+d", "split_worktree", { direction = "down" })
 rex.bind("cmd+shift+g", "diff_side")
 rex.bind("cmd+shift+j", "pr_side")
+
+-- ═══ tmux muscle memory ═════════════════════════════════════════════════════
+-- Ported from configs/tmux/.tmux.conf. Prefix is ctrl+a, as a key sequence
+-- ("ctrl+a>c"); ctrl+a twice sends one to the shell (beginning-of-line).
+-- Rex for Mac/Windows run these from the LOCAL init.lua even for sessions on
+-- remote hosts, so script/rex/setup.sh must run on every machine you type from.
+
+local P = "ctrl+a>"
+rex.bind(P .. "ctrl+a", "pane.send_key", { key = "ctrl+a" })
+rex.bind(P .. "r", "client.config.reload")
+
+-- Splits and new tab (tmux: % ' " c) — splits open in this tab's worktree/cwd
+rex.bind(P .. "shift+5", "split_worktree", { direction = "right" })
+rex.bind(P .. "'", "split_worktree", { direction = "down" })
+rex.bind(P .. "shift+'", "split_worktree", { direction = "down" })
+rex.bind(P .. "c", "client.tab.new")
+rex.bind(P .. "z", "pane.zoom")
+rex.bind(P .. "x", "pane.close")
+rex.bind(P .. ",", "client.tab.rename")
+
+-- Vim-like tab navigation (tmux: h l H L)
+rex.bind(P .. "h", "client.tab.previous")
+rex.bind(P .. "l", "client.tab.next")
+rex.bind(P .. "shift+h", "client.tab.move.backward")
+rex.bind(P .. "shift+l", "client.tab.move.forward")
+
+-- Resize (tmux: prefix + C-h/j/k/l, 5 per press)
+for key, dir in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+  rex.bind(P .. "ctrl+" .. key, "pane.resize", { direction = dir, amount = 5 })
+end
+
+-- vim-tmux-navigator: ctrl+h/j/k/l move between panes, except when vim/fzf owns
+-- the pane, which gets the key itself. ctrl+\ is deliberately left free (zmx).
+local function in_vim(ctx)
+  local p = rex.block.call(terminal, "process", { block_id = ctx.block_id })
+  local fg = p and p.foreground
+  if not fg then return false end
+  local name = (fg.argv0 or fg.name or ""):gsub("^.*/", "")
+  return name:match("^g?n?vim?x?$") ~= nil or name == "view" or name == "fzf"
+    or name:match("^l?n?vimdiff$") ~= nil
+end
+
+rex.action{
+  name  = "navigate",
+  title = "Focus Pane (vim-aware)",
+  args  = { direction = "string" },
+  run   = function(ctx, args)
+    local keys = { left = "h", down = "j", up = "k", right = "l" }
+    if in_vim(ctx) then
+      rex.client.queue("pane.send_key", { key = "ctrl+" .. keys[args.direction] })
+    else
+      rex.client.queue("pane.focus", { direction = args.direction, wrap = false })
+    end
+  end,
+}
+for key, dir in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+  rex.bind("ctrl+" .. key, "navigate", { direction = dir })
+end
+
+-- Layouts (tmux: D and g)
+local function split(ctx, anchor, dir, side, ratio, command, cwd)
+  local r, err = rex.session.new_split{
+    anchor_id = anchor, direction = dir, side = side, ratio = ratio, focus = false,
+    layout = rex.layout.block{
+      flavor = terminal .. ".shell",
+      options = { command = command, cwd = cwd },
+    },
+  }
+  if err ~= nil then error(err, 0) end
+  return r
+end
+
+rex.action{
+  name  = "dev_layout",
+  title = "Dev Layout: lazygit / shell | claude",
+  run   = function(ctx)
+    local cwd = focused_dir(ctx)
+    split(ctx, ctx.block_id, "horizontal", "after", 0.6, { "claude" }, cwd)
+    split(ctx, ctx.block_id, "vertical", "before", 0.6, { "lazygit" }, cwd)
+  end,
+}
+rex.action{
+  name  = "quick_layout",
+  title = "Quick Layout: claude | lazygit",
+  run   = function(ctx)
+    split(ctx, ctx.block_id, "horizontal", "after", 0.5, { "lazygit" }, focused_dir(ctx))
+    rex.block.call(terminal, "write", { block_id = ctx.block_id, data = "claude\r" })
+  end,
+}
+rex.bind(P .. "shift+d", "dev_layout")
+rex.bind(P .. "g", "quick_layout")
+
+-- Browser openers and popups (tmux: P T W J). The scripts run on the machine of
+-- this init.lua, so P/T need the pane's path to exist locally.
+local scripts = os.getenv("HOME") .. "/.tmux/scripts/"
+local function run_script(name)
+  return function(ctx)
+    local r = rex.exec({ scripts .. name, process_dir(ctx) }, { timeout = 20 })
+    if r and not r.ok then error((r.stderr ~= "" and r.stderr) or (name .. " failed"), 0) end
+  end
+end
+rex.action{ name = "open_pr", title = "Open GitHub PR for Branch", run = run_script("open_pr.sh") }
+rex.action{ name = "open_linear", title = "Open Linear Ticket for Branch", run = run_script("open_linear.sh") }
+rex.bind(P .. "shift+p", "open_pr")
+rex.bind(P .. "shift+t", "open_linear")
+
+local function popup(ctx, command, w, h)
+  local _, err = rex.session.new_layer{
+    session_id = ctx.session_id, focus = true,
+    bounds = { (1 - w) / 2, (1 - h) / 2, w, h },
+    layout = rex.layout.block{
+      flavor = terminal .. ".shell",
+      options = { command = command, cwd = process_dir(ctx) },
+    },
+  }
+  if err ~= nil then error(err, 0) end
+end
+rex.action{
+  name = "dev_dashboard", title = "Worktree Dev Server Dashboard",
+  run = function(ctx) popup(ctx, { scripts .. "dev_dashboard.sh", process_dir(ctx) }, 0.6, 0.6) end,
+}
+rex.action{
+  name = "daily_note", title = "Open Today's Daily Note",
+  run = function(ctx) popup(ctx, { scripts .. "daily_note.sh" }, 0.7, 0.8) end,
+}
+rex.bind(P .. "shift+w", "dev_dashboard")
+rex.bind(P .. "shift+j", "daily_note")

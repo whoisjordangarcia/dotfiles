@@ -10,4 +10,5 @@
 
 component_installation=(
 	git
+	rex
 )
