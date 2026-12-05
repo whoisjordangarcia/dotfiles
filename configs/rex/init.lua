@@ -210,41 +210,8 @@ rex.action{
 rex.bind(P .. "shift+d", "dev_layout")
 rex.bind(P .. "g", "quick_layout")
 
--- Browser openers (tmux: P T). Pure Lua + git/gh + the client's own URL opener,
--- so they work on macOS, Linux and Windows. git/gh run on the machine of this
--- init.lua, so the pane's directory must exist there (true for local sessions).
+-- Popups (tmux: W J).
 local home = os.getenv("HOME") or os.getenv("USERPROFILE")
-
-local function git(dir, ...)
-  local r = rex.exec({ "git", "-C", dir, ... }, { timeout = 10 })
-  if r and r.ok then return (r.stdout:gsub("%s+$", "")) end
-end
-
-rex.action{
-  name = "open_pr", title = "Open GitHub PR for Branch",
-  run = function(ctx)
-    local dir = focused_dir(ctx)
-    if not git(dir, "rev-parse", "--show-toplevel") then error("not a git repository: " .. dir, 0) end
-    local r = rex.exec({ "gh", "pr", "view", "--json", "url", "-q", ".url" }, { cwd = dir, timeout = 20 })
-    if not r or not r.ok or r.stdout == "" then
-      error("no PR for this branch" .. ((r and r.stderr ~= "") and (": " .. r.stderr) or ""), 0)
-    end
-    rex.client.queue("client.url.open", { url = (r.stdout:gsub("%s+$", "")) })
-  end,
-}
-
-rex.action{
-  name = "open_linear", title = "Open Linear Ticket for Branch",
-  run = function(ctx)
-    local branch = git(focused_dir(ctx), "branch", "--show-current")
-    if not branch or branch == "" then error("not on a git branch", 0) end
-    local ticket = branch:match("%a+%-%d+")
-    if not ticket then error("no ticket ID in branch: " .. branch, 0) end
-    rex.client.queue("client.url.open", { url = "https://linear.app/nest/issue/" .. ticket:upper() })
-  end,
-}
-rex.bind(P .. "shift+p", "open_pr")
-rex.bind(P .. "shift+t", "open_linear")
 
 local function popup(ctx, command, w, h)
   local _, err = rex.session.new_layer{
