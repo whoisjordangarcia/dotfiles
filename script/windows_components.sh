@@ -11,4 +11,5 @@
 component_installation=(
 	git
 	rex
+	skills
 )
