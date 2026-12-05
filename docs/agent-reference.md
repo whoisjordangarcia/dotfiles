@@ -163,10 +163,10 @@ AI-initiated sensitive Bash commands require biometric approval via a Claude Cod
 
 ### Claude Settings (dedicated work/personal files)
 
-`~/.claude/settings.json` comes from a **dedicated, complete per-environment
-file** — no base/overlay merge. `script/claude/setup.sh` **copies** (not
-symlinks) `configs/claude/settings.work.json` or `settings.personal.json`
-verbatim to `~/.claude/settings.json`. Work-only plugins
+`~/.claude/settings.json` is a **symlink** to a **dedicated, complete
+per-environment file** — no base/overlay merge. `script/claude/setup.sh` links
+`configs/claude/settings.work.json` or `settings.personal.json` to
+`~/.claude/settings.json`. Work-only plugins
 (`nest-*@nest-genomics-skills`) and the `nest-genomics-skills` marketplace live
 only in `settings.work.json`, so personal machines never see them.
 
@@ -190,9 +190,8 @@ the `WORK_ENV`/`DOT_ENVIRONMENT` exports. Precedence:
 > subshell, so it can't clobber caller vars), not grepped: a `grep|cut '"'` parse
 > mis-reads an unquoted `DOT_ENVIRONMENT=work` and falls right back into the bug.
 
-All three consumers (`claude/setup.sh`, `claude/sync-settings.sh`,
-`skills/setup.sh`) share it, so forward (setup) and reverse (sync) can't disagree
-about which machine this is. They previously had **three different** semantics.
+Both consumers (`claude/setup.sh`, `skills/setup.sh`) share it, so they can't
+disagree about which machine this is. They previously had **three different** semantics.
 **When touching env resolution, run:**
 
 ```bash
@@ -201,13 +200,10 @@ bash script/common/dot_env_test.sh   # must end with "All N tests passed"
 
 Each dedicated file is the **single source of truth** for its environment and
 holds the whole settings object (including runtime keys like `effortLevel`).
-Because setup.sh copies rather than merges, re-running it **overwrites** the live
-file — so capture live edits first:
-
-- **Forward**: `script/claude/setup.sh` → copies active file to `~/.claude/settings.json`.
-- **Reverse**: **`claude-settings-sync`** (alias for `script/claude/sync-settings.sh`)
-  copies the live file back into this env's dedicated file. 1:1 copy, no routing;
-  env resolved from `.dotconfig` (`DOT_ENVIRONMENT`) or `WORK_ENV=1`.
+Claude Code **writes through the symlink** (tested: `claude plugin disable`
+updates the repo file and leaves the link in place), so plugin toggles, `/model`
+and effort changes show up in `git status`. Review that diff before committing —
+keep what you meant, `git checkout` the rest. There is no sync-back step.
 
 The two files are **independent** — a setting you want on both machines must be
 made in both (review `git diff configs/claude/settings.*.json`). `nest-*` skills

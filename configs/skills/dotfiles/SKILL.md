@@ -32,8 +32,8 @@ are listed (work-only guards in `script/<system>_components.sh`).
 1. **Find the owner.** The config is in `configs/<tool>/`; its installer is in `script/<tool>/setup.sh`. macOS
    `defaults write` tweaks all go in `script/macos/setup.sh`.
 2. **Edit the repo, not the live copy.** Most configs are symlinked, so an edit is live at once. Exception:
-   `~/.claude/settings.json` is a *copy* of `configs/claude/settings.{personal,work}.json`, and rerunning the
-   `claude` module overwrites live edits.
+   `~/.claude/settings.json` is a symlink to `configs/claude/settings.{personal,work}.json`, so Claude Code's own
+   writes (plugin toggles, `/model`) land in the repo — review that diff before committing.
 3. **New module:** create `script/<name>/setup.sh` (copy a neighbouring one's shape) and add it to
    `script/<system>_components.sh`. For a work-only module use
    `if [[ "${WORK_ENV:-}" == "1" ]]; then component_installation+=(name); fi`. Never use `[[ … ]] && …`, which

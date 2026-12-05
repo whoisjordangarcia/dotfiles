@@ -2,7 +2,7 @@
 #===============================================================================
 # sync.sh — snapshot your user-installed Brave extensions back into the repo.
 #
-# Mirror of claude-settings-sync: reads the LIVE browser and rewrites the
+# Reads the LIVE browser and rewrites the
 # tracked configs/brave/extensions.txt (union of Web Store extensions across all
 # local profiles). setup.sh's soft installer replays that list via Brave's
 # "External Extensions" mechanism, so re-running this after you add/remove an

@@ -25,7 +25,6 @@ alias update-claude="curl -fsSL https://claude.ai/install.sh | bash"
 alias memory-sync="bash ~/dev/dotfiles/script/memory-sync.sh"
 alias memory-check="bash ~/dev/dotfiles/script/memory-sync.sh --check"
 # Sync live ~/.claude/settings.json back into this env's dedicated dotfiles copy
-alias claude-settings-sync="bash ~/dev/dotfiles/script/claude/sync-settings.sh"
 alias ai-stats="python3 ~/dev/dotfiles/configs/ai-stats/ai_stats.py"
 # Snapshot your live Brave extensions into configs/brave/extensions.txt
 alias brave-sync="bash ~/dev/dotfiles/script/brave/sync.sh"

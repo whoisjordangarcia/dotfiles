@@ -63,8 +63,9 @@ a bare shell too — no global git identity, no UTF-8 locale, a clone outside `~
 - **Touch ID command gate** (macOS): a `PreToolUse` tripwire on sensitive Bash (sudo, force push, prod AWS,
   1Password/keychain, `curl | sh`, secrets reads) with two modes, `bio` vs `confirm`; scoping only ever *adds*, so a
   broken config means prompt fatigue, never a lost guard. → `#touch-id-command-gate-macos`
-- **Claude settings**: `~/.claude/settings.json` is a verbatim **copy** of `configs/claude/settings.{work,personal}.json`
-  — no merge, and re-running setup overwrites live edits (capture them first: `claude-settings-sync` copies back).
+- **Claude settings**: `~/.claude/settings.json` is a **symlink** to `configs/claude/settings.{work,personal}.json`
+  — no merge; Claude Code writes through it, so plugin toggles, `/model` and effort show up in `git status` — review
+  them before committing.
   Env resolution lives only in `script/common/dot_env.sh`; its `.dotconfig` fallback is load-bearing for the standalone
   install path. → `#claude-settings-dedicated-workpersonal-files`
 - **Global agent memory is one file per machine**: `configs/agents/AGENTS.md` (personal) or `AGENTS.work.md`

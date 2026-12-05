@@ -47,19 +47,14 @@ link_file "$SCRIPT_DIR/../../configs/claude/themes/" "$HOME/.claude/themes" "dir
 # A whole-dir link here would make per-skill links resolve INTO the repo.
 link_file "$SCRIPT_DIR/../../configs/claude/plugins/statusline-mod/cli/statusline.sh" "$HOME/.claude/statusline.sh"
 
-# settings.json comes from a DEDICATED per-environment file (no base/overlay
-# merge): configs/claude/settings.work.json or settings.personal.json, each a
-# COMPLETE settings file. The active one is copied verbatim to ~/.claude (not
-# symlinked, so the app can write runtime keys like model/effortLevel without
-# touching the repo). That dedicated file is the single source of truth — run
-# `claude-settings-sync` (script/claude/sync-settings.sh) to capture live edits
-# back into it BEFORE re-running this script, or they'll be overwritten.
-SETTINGS_SRC="$REPO_DIR/configs/claude/settings.${DOT_ENV}.json"
-SETTINGS_TARGET="$HOME/.claude/settings.json"
-[ -L "$SETTINGS_TARGET" ] && rm "$SETTINGS_TARGET"  # drop legacy symlink layout
-cp "$SETTINGS_SRC" "$SETTINGS_TARGET"
-success "Installed $SETTINGS_TARGET ($(basename "$SETTINGS_SRC"))"
-# The copied settings.json names "./settings.schema.json" as its $schema.
+# settings.json is a SYMLINK to a dedicated, complete per-environment file
+# (configs/claude/settings.work.json or settings.personal.json; no merge), so the
+# repo and the live file can't drift. Claude Code writes through the link (plugin
+# toggles, /model, effort land in the repo file and show up in `git status`);
+# it doesn't replace it with a regular file. A pre-existing copy is handled by
+# link_file per DOT_SYMLINK_MODE (backup/override/skip).
+link_file "$REPO_DIR/configs/claude/settings.${DOT_ENV}.json" "$HOME/.claude/settings.json"
+# settings.json names "./settings.schema.json" as its $schema.
 link_file "$SCRIPT_DIR/../../configs/claude/settings.schema.json" "$HOME/.claude/settings.schema.json"
 
 # User-scope MCP servers live in ~/.claude.json (app-owned, not tracked), so

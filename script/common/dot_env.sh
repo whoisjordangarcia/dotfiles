@@ -2,7 +2,7 @@
 #===============================================================================
 # dot_env.sh — resolve the work/personal environment, consistently, in ONE place.
 #
-# Sourced by script/claude/setup.sh, script/claude/sync-settings.sh and
+# Sourced by script/claude/setup.sh and
 # script/skills/setup.sh. Sourcing only DEFINES functions (repo convention for
 # sourced libs — no side effects); call dot_export_env to set DOT_ENV
 # ("work"|"personal") and export WORK_ENV/DOT_ENVIRONMENT to match, so sourced
