@@ -196,7 +196,7 @@ def main():
 
     args.out.write_text(json.dumps(build_schema(base, docs), indent=2, ensure_ascii=False) + "\n")
 
-    files = args.files or [HERE / "settings.work.json", HERE / "settings.personal.json"]
+    files = args.files or [HERE / "settings.work.json", HERE / "settings.personal.json", HERE / "settings.windows.json"]
     bad = 0
     for f in files:
         problems = check(json.loads(f.read_text()), docs)

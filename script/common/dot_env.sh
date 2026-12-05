@@ -89,3 +89,14 @@ dot_export_env() {
 		export DOT_ENVIRONMENT="personal"
 	fi
 }
+
+# dot_claude_settings_name <env> -> echoes the settings file stem under configs/claude/.
+# Used by setup.sh to pick the file ~/.claude/settings.json links to. Windows has its own complete file
+# (PowerShell tool, defaultShell); a work environment still wins, so work guards are never dropped.
+dot_claude_settings_name() {
+	case "$1:$OSTYPE" in
+	work:*) echo "settings.work" ;;
+	*:msys* | *:cygwin*) echo "settings.windows" ;;
+	*) echo "settings.personal" ;;
+	esac
+}
