@@ -7,6 +7,11 @@ const limit = (w: Window): Limit => ({
   resets: w?.resets_at === undefined || w?.resets_at === null ? '' : String(w.resets_at),
 })
 
+/** A Windows path (`C:\Users\me\dev\x`) as `C:/Users/me/dev/x`, drive letter upper-case; any other path as given.
+ * Everything downstream splits on `/`, and Node, git and gh all take the forward-slash form. */
+export const slashPath = (p: string) =>
+  /^[A-Za-z]:[\\/]/.test(p) ? p.replace(/\\/g, '/').replace(/^[a-z]/, d => d.toUpperCase()) : p
+
 /** The statusLine payload's fields, read as statusline.sh's jq does; `effortEnv` is CLAUDE_EFFORT. */
 export function fromPayload(input: any, effortEnv: string) {
   const usage = input?.context_window?.current_usage
@@ -21,6 +26,6 @@ export function fromPayload(input: any, effortEnv: string) {
     ctxCacheRead: usage ? usage.cache_read_input_tokens ?? 0 : 0,
     rate5h: limit(input?.rate_limits?.five_hour),
     rate7d: limit(input?.rate_limits?.seven_day),
-    cwd: input?.cwd ?? input?.workspace?.current_dir ?? '',
+    cwd: slashPath(input?.cwd ?? input?.workspace?.current_dir ?? ''),
   } satisfies Partial<State>
 }

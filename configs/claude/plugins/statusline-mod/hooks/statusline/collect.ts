@@ -164,6 +164,7 @@ export type Listener = { port: string; args: string; cwd: string }
 /** Every node server listening on the machine, in three processes however many there are: each lsof
  * walks every process's open files, so one per server cost seconds under load. */
 export async function scanListeners(io: Io): Promise<Listener[]> {
+  if (io.windows) return scanListenersWindows(io)
   const lsof = (await io.run(['lsof', '-a', '-c', 'node', '-iTCP', '-sTCP:LISTEN', '-P', '-n'])).stdout
   const listening = [
     ...new Set(
@@ -194,6 +195,31 @@ export async function scanListeners(io: Io): Promise<Listener[]> {
     else if (line.startsWith('n/')) cwds.set(pid, line.slice(1))
   }
   return listening.map(l => ({ port: l.port, args: args.get(l.pid) ?? '', cwd: cwds.get(l.pid) ?? '' }))
+}
+
+// One PowerShell run: node.exe's command lines, then the listening sockets they own. Windows has no
+// portable way to read another process's cwd, so a server is matched on its command line alone, which
+// npm's and npx's shims fill with absolute paths into the project.
+const WINDOWS_LISTENERS = [
+  '$ErrorActionPreference = "SilentlyContinue"',
+  '$cmd = @{}',
+  "Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { $cmd[[int]$_.ProcessId] = $_.CommandLine }",
+  'Get-NetTCPConnection -State Listen | Where-Object { $cmd.ContainsKey([int]$_.OwningProcess) } |',
+  '  ForEach-Object { "$($_.LocalPort)`t$($cmd[[int]$_.OwningProcess])" } | Sort-Object -Unique',
+].join('\n')
+
+async function scanListenersWindows(io: Io): Promise<Listener[]> {
+  const r = await io.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_LISTENERS])
+  return r.stdout
+    .split(/\r?\n/)
+    .map(line => line.split('\t'))
+    .filter(([port = '']) => /^[0-9]+$/.test(port))
+    .map(([port = '', args = '']) => ({
+      port,
+      // `"C:\proj\node_modules\.bin\\..\vite\bin\vite.js"` → C:/proj/...: inProject compares against a slashPath cwd.
+      args: args.replace(/\\+/g, '/').replace(/\b[a-z]:\//g, d => d.toUpperCase()),
+      cwd: '',
+    }))
 }
 
 /** Node servers listening from inside `cwd`, as sorted "name:port" entries, one per name. */

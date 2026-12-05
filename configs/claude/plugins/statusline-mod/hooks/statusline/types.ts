@@ -3,6 +3,8 @@ export type Run = (argv: string[], cwd?: string) => Promise<{ exitCode: number; 
 export type Io = {
   run: Run
   exists: (path: string) => Promise<boolean>
+  /** Windows: no lsof or ps, so dev servers are found through PowerShell instead. */
+  windows?: boolean
 }
 
 /** A plan window as the statusline payload has it: `pct` -1 when absent; `resets` epoch seconds as text. */
