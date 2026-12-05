@@ -210,7 +210,7 @@ rex.action{
 rex.bind(P .. "shift+d", "dev_layout")
 rex.bind(P .. "g", "quick_layout")
 
--- Popups (tmux: W J).
+-- Popups (tmux: J).
 local home = os.getenv("HOME") or os.getenv("USERPROFILE")
 
 local function popup(ctx, command, w, h)
@@ -224,14 +224,6 @@ local function popup(ctx, command, w, h)
   }
   if err ~= nil then error(err, 0) end
 end
--- W is still the tmux bash script (macOS/Linux only).
-rex.action{
-  name = "dev_dashboard", title = "Worktree Dev Server Dashboard",
-  run = function(ctx)
-    popup(ctx, { home .. "/.tmux/scripts/dev_dashboard.sh", process_dir(ctx) }, 0.6, 0.6)
-  end,
-}
-
 -- J: today's daily note in a floating nvim, created from the template if missing.
 -- Pure Lua so it works on Windows too; the vault is ~/dev/notes on this machine.
 rex.action{
@@ -254,5 +246,4 @@ rex.action{
     popup(ctx, { os.getenv("EDITOR") or "nvim", path }, 0.7, 0.8)
   end,
 }
-rex.bind(P .. "shift+w", "dev_dashboard")
 rex.bind(P .. "shift+j", "daily_note")
