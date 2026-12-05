@@ -51,7 +51,7 @@ reference doc.
 | `bin/dot`, any `script/*_components.sh` | `bash script/dot_test.sh` (also pins system detection and that every listed component has a `setup.sh`) |
 | `script/git/setup.sh`, `configs/git/.gitconfig.template` | `bash script/git/setup_test.sh` |
 | `script/skills/setup.sh`, `script/agents/setup.sh` | `bash script/skills/setup_test.sh` |
-| `script/windows_*`, `.gitattributes`, `detect_system` in `bin/dot` | `bash script/windows_test.sh` |
+| `script/windows_*`, `script/windows/`, `configs/windows/`, `bootstrap.ps1`, `.gitattributes`, `detect_system` in `bin/dot` | `bash script/windows_test.sh` (refresh WinUtil data only via `script/windows/vendor-winutil.py <sha>`) |
 | anything, before committing | `./bin/dot test` — every suite; exit 77 = skipped on this OS/hardware |
 
 Re-run a module without the TUI: `./bin/dot run <module>` (`./bin/dot run` lists them). Each test must end with
@@ -63,7 +63,7 @@ a bare shell too — no global git identity, no UTF-8 locale, a clone outside `~
 - **Touch ID command gate** (macOS): a `PreToolUse` tripwire on sensitive Bash (sudo, force push, prod AWS,
   1Password/keychain, `curl | sh`, secrets reads) with two modes, `bio` vs `confirm`; scoping only ever *adds*, so a
   broken config means prompt fatigue, never a lost guard. → `#touch-id-command-gate-macos`
-- **Claude settings**: `~/.claude/settings.json` is a **symlink** to `configs/claude/settings.{work,personal}.json`
+- **Claude settings**: `~/.claude/settings.json` is a **symlink** to `configs/claude/settings.{work,personal,windows}.json`
   — no merge; Claude Code writes through it, so plugin toggles, `/model` and effort show up in `git status` — review
   them before committing.
   Env resolution lives only in `script/common/dot_env.sh`; its `.dotconfig` fallback is load-bearing for the standalone
@@ -91,14 +91,14 @@ a bare shell too — no global git identity, no UTF-8 locale, a clone outside `~
 - **Secrets**: 1Password items are fetched lazily, never written into the repo → `#secrets-lazy-1password-fetch`
 - **Platform notes** (macOS / Arch / Omarchy / AirVPN split tunneling) → `#platform-specific-notes`
 - **Windows (Git Bash)**: `.gitattributes` forces LF on `*.sh`/`bin/dot`/`configs/git/**` — never remove it (Git for
-  Windows would check scripts out CRLF and bash dies on `$'\r'`); only `git` is wired up so far and nothing has run on
-  Windows yet. → `#windows-git-bash`
+  Windows would check scripts out CRLF and bash dies on `$'\r'`); `bootstrap.ps1` and the Git/CLI and Claude/agents
+  modules exist, but most have not had a real run. → `#windows-git-bash`
 
 ## Platform notes
 
 Five environments: main Arch desktop (full), work macOS laptop, personal Arch/Omarchy laptop (omarchy-safe subset),
-server LXC (tmux/nvim/zsh/git only), and a Windows PC (`windows` profile under Git Bash) that is a *planned* curated
-subset — only `git` is wired up today; see `docs/windows-native.md`. Desktop-only config (Hyprland, VPN, fonts) belongs
+server LXC (tmux/nvim/zsh/git only), and a Windows PC (`windows` profile under Git Bash) that is a curated subset still
+being built; see `docs/windows-native.md` for what exists. Desktop-only config (Hyprland, VPN, fonts) belongs
 to the desktop profiles; core CLI tools must work everywhere. Per-platform details:
 `docs/agent-reference.md#platform-specific-notes`.
 

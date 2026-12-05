@@ -1,0 +1,18 @@
+# Windows variant of configs/ssh/config. Differences, all forced by Git for Windows' ssh:
+#   - no ControlMaster: the mux socket cannot bind ("unix_listener: cannot bind to path"), so every connection fails.
+#   - no IdentityAgent: the shared config points at the macOS 1Password socket.
+#   - no UseKeychain: Apple-only.
+
+# Local host aliases (machine-specific, not in git)
+Include ~/.ssh/hosts.local
+
+# GitHub
+Host github.com
+    IdentityFile ~/.ssh/id_ed25519
+
+# Global defaults
+Host *
+    ServerAliveInterval 60
+    ServerAliveCountMax 60
+    TCPKeepAlive no
+    AddKeysToAgent yes

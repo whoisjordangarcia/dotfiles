@@ -14,8 +14,26 @@ chmod 700 "$HOME/.ssh"
 # Create sockets directory for ControlMaster multiplexing
 mkdir -p "$HOME/.ssh/sockets"
 
-# Symlink the base SSH config (contains Include + global defaults)
-link_file "$DOTFILES_ROOT/configs/ssh/config" "$HOME/.ssh/config"
+# Symlink the base SSH config (contains Include + global defaults).
+# Windows has its own: the shared one's ControlMaster makes every connection fail under Git for Windows' ssh.
+SSH_CONFIG_SRC="$DOTFILES_ROOT/configs/ssh/config"
+case "$OSTYPE" in
+msys* | cygwin*)
+	SSH_CONFIG_SRC="$DOTFILES_ROOT/configs/ssh/config.windows"
+	require_native_symlinks
+	# A hand-written config gets replaced by the link below, so carry its hosts over first (hosts.local is untracked).
+	if [[ -f "$HOME/.ssh/config" && ! -L "$HOME/.ssh/config" ]] &&
+		! grep -qs 'Moved from the previous ~/.ssh/config' "$HOME/.ssh/hosts.local"; then
+		{
+			printf '\n# Moved from the previous ~/.ssh/config by script/ssh/setup.sh\n'
+			grep -viE '^[[:space:]]*Include[[:space:]]+~/\.ssh/hosts\.local' "$HOME/.ssh/config" || true
+		} >>"$HOME/.ssh/hosts.local"
+		chmod 600 "$HOME/.ssh/hosts.local"
+		info "Moved the hosts from your existing ~/.ssh/config to ~/.ssh/hosts.local"
+	fi
+	;;
+esac
+link_file "$SSH_CONFIG_SRC" "$HOME/.ssh/config"
 chmod 600 "$HOME/.ssh/config" 2>/dev/null || true
 
 # Allowed signers for SSH commit signature verification (public keys only).
@@ -62,6 +80,8 @@ _copy_to_clipboard() {
 		xclip -selection clipboard < "$pubkey"
 	elif command -v xsel &>/dev/null; then
 		xsel --clipboard --input < "$pubkey"
+	elif command -v clip.exe &>/dev/null; then
+		clip.exe < "$pubkey"
 	else
 		return 1
 	fi

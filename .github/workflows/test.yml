@@ -18,7 +18,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # The statusline renderer is TypeScript run directly by node, which needs >= 22.18.
       - uses: actions/setup-node@v4
         with:
@@ -28,24 +28,29 @@ jobs:
 
   windows:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash # Git Bash, the same shell the profile targets
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # windows_test.sh renders the statusline, TypeScript run directly by node (>= 22.18).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Windows profile tests
         run: bash script/windows_test.sh
       - name: Parse every PowerShell script
         shell: pwsh
         run: |
           $failed = 0
-          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+          git ls-files '*.ps1' | ForEach-Object {
+            $path = (Resolve-Path $_).Path
             $tokens = $null
             $errs = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errs) | Out-Null
+            [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errs) | Out-Null
             foreach ($e in $errs) {
-              Write-Host "$($_.FullName): $($e.Message)"
+              Write-Host "${path}: $($e.Message)"
               $failed = 1
             }
           }
