@@ -56,6 +56,13 @@ A comment is **load-bearing** when deleting it costs a competent reader somethin
 
 - **In a Rex terminal, track multi-step work in `rexpad` so I can see where you are at a glance.** Before starting, write the plan and open the pane (`rexpad` skill, or `rexpad skill show`); tick off each item the moment it finishes.
 
+## Big work projects — notes vault
+
+- **When a work project spans several sessions, PRs or tickets, keep its state in `~/dev/notes` so a later session can resume it without me.** Read `~/dev/notes/CLAUDE.md` first; it owns routing, format and the commit flow. Write the project note as `03 - Daily Notes/YYYY-MM-DD <project>.md` tagged `#work`, and add or update its entry in `14 - MOCs/Projects.md` (**Status**, **Resume from**) whenever the project starts, pauses or finishes.
+- **Asked to resume or recall a work project → read `14 - MOCs/Projects.md` before asking me.**
+- Record decisions with their why, open questions, where the work lives (tickets, branches, PRs, Linear docs) and the next step. Never PHI, patient data, secrets or prd data values: the vault syncs to personal devices.
+- Agent gotchas and how-to-work feedback stay in auto-memory; the vault holds project state I read too.
+
 ## Showing visuals — terminal-browser, show-image
 
 - **In a Rex terminal, show me anything visual in a pane instead of pointing me at a file.** HTML file, URL or local dev server → `terminal-browser open <path|url|localhost:port> --split right`, a real browser I can click and scroll beside your pane; more pages open as tabs in that same browser. Image or screenshot → `show-image`, captured at 2x. Without `terminal-browser` on PATH, fall back to `show-html`. Skip all of these for screenshots you take to check your own work.
