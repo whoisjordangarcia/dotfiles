@@ -28,3 +28,8 @@ Project rules belong in that project's `AGENTS.md` — not here.
 
 - `~/dev/notes` — `rg` is the fast path; the `obsidian` skill covers daily notes, note hygiene and the Obsidian CLI.
   The vault's own `AGENTS.md` is the rulebook (lookup ladder, tags, routing, commit rules).
+- **The vault is the running log of what we do.** A session that does real work (setup, fixes, decisions, research)
+  keeps a daily note `03 - Daily Notes/YYYY-MM-DD <topic>.md`. It records what changed, why, and the next step, and is
+  committed locally, never pushed. For a multi-session thread, update its **Status** and **Resume from** in
+  `14 - MOCs/Projects.md`. **Asked to resume or recall something → read `14 - MOCs/Projects.md` before asking me.**
+  On Claude Code, the `notes-context.sh` SessionStart hook injects this rule along with the current threads.

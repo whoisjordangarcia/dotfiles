@@ -154,6 +154,15 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/notes-context.sh\" 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
