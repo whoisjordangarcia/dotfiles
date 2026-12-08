@@ -853,7 +853,7 @@ def render(data, sel, metric="tokens", panel="models"):
 
 
 def summary(data):
-    """The --json payload: current limits with pace, plus tokens and cost for today, the last 7 days and the calendar month."""
+    """The --json payload: current limits with pace, plus tokens and cost for today, the calendar week (Mon-Sun) and the calendar month."""
     now = data["now"]
     limits, mtime = data["limits"]
     out = {}
@@ -883,8 +883,10 @@ def summary(data):
                 "cost_usd": round(sum(sum(d["cost"].values()) for d in days), 2)}
 
     return {"limits": out, "limits_age_secs": None if mtime is None else round(now - mtime),
-            "today": totals(data["per_day"][-1:]), "week": totals(data["per_day"][-7:]),
-            "month": totals(data["per_day"][-data["today"].day:])}
+            "today": totals(data["per_day"][-1:]), "week": totals(data["per_day"][-(data["today"].weekday() + 1):]),
+            "month": totals(data["per_day"][-data["today"].day:]),
+            "daily": [{"date": (data["today"] - timedelta(days=len(data["per_day"]) - 1 - i)).isoformat(), **totals([d])}
+                      for i, d in enumerate(data["per_day"])]}
 
 
 def bench():

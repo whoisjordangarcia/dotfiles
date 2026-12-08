@@ -105,6 +105,13 @@ with tempfile.TemporaryDirectory() as tmp:
     js = cs.summary(data)
     check("json: today, week and month totals", js["today"] == js["week"] == js["month"] and js["today"]["tokens"] == 215)
     check("json: cache age in seconds", js["limits_age_secs"] == 10)
+    wed = datetime(2026, 12, 9).date()
+    days = [{"tokens": {"opus": i}, "cost": {"opus": float(i)}} for i in range(30)]
+    js = cs.summary({**data, "per_day": days, "today": wed})
+    check("json: week runs from Monday, month from the 1st",
+          js["week"]["tokens"] == 27 + 28 + 29 and js["month"]["tokens"] == sum(range(21, 30)))
+    check("json: daily series ends today, one entry per day",
+          len(js["daily"]) == 30 and js["daily"][-1] == {"date": "2026-12-09", "tokens": 29, "cost_usd": 29.0})
     for panel in cs.PANELS:
         check(f"panel renders: {panel}", len(cs.render(data, cs.DAYS - 1, "cost", panel)) > 10)
     check("window has one slot per day", len(data["per_day"]) == cs.DAYS)
