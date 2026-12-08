@@ -17,24 +17,27 @@ esac
 mkdir -p "$REX_DIR"
 link_file "$SCRIPT_DIR/../../configs/rex/init.lua" "$REX_DIR/init.lua"
 
-# Automatic tab names (configs/rex/autoname.lua) need a long-running `rex do`;
-# event handlers can't live in init.lua. macOS keeps it alive with launchd.
+# Automatic tab names (configs/rex/autoname.lua) and the floating Todo + Claude panes
+# (configs/rex/todo-float.lua) need a long-running `rex do`; event handlers and timers
+# can't live in init.lua. macOS keeps each alive with launchd.
 if [[ "$OSTYPE" == darwin* ]] && command -v rex >/dev/null; then
-	PLIST_NAME="com.jordangarcia.rex-autoname"
-	PLIST_TARGET="$HOME/Library/LaunchAgents/$PLIST_NAME.plist"
 	mkdir -p "$HOME/Library/LaunchAgents"
 	# gui/ needs a logged-in desktop; a headless Mac at the login window only has user/.
 	DOMAIN="gui/$(id -u)"
 	launchctl print "$DOMAIN" >/dev/null 2>&1 || DOMAIN="user/$(id -u)"
-	launchctl bootout "gui/$(id -u)/$PLIST_NAME" 2>/dev/null || true
-	launchctl bootout "user/$(id -u)/$PLIST_NAME" 2>/dev/null || true
-	sed -e "s|__REX__|$(command -v rex)|" -e "s|__HOME__|$HOME|" \
-		"$SCRIPT_DIR/../../configs/rex/$PLIST_NAME.plist" >"$PLIST_TARGET"
-	if launchctl bootstrap "$DOMAIN" "$PLIST_TARGET" 2>/dev/null; then
-		info "rex autoname watcher loaded ($PLIST_NAME)"
-	else
-		# Headless at the login window: launchd won't load agents until a desktop login,
-		# when ~/Library/LaunchAgents loads on its own. Run it in a Rex tab meanwhile.
-		info "rex autoname: launchd can't load until a desktop login; meanwhile: rex window new autoname --focus=false -- rex do --all $SCRIPT_DIR/../../configs/rex/autoname.lua"
-	fi
+	for watcher in autoname todo-float; do
+		PLIST_NAME="com.jordangarcia.rex-$watcher"
+		PLIST_TARGET="$HOME/Library/LaunchAgents/$PLIST_NAME.plist"
+		launchctl bootout "gui/$(id -u)/$PLIST_NAME" 2>/dev/null || true
+		launchctl bootout "user/$(id -u)/$PLIST_NAME" 2>/dev/null || true
+		sed -e "s|__REX__|$(command -v rex)|" -e "s|__HOME__|$HOME|" \
+			"$SCRIPT_DIR/../../configs/rex/$PLIST_NAME.plist" >"$PLIST_TARGET"
+		if launchctl bootstrap "$DOMAIN" "$PLIST_TARGET" 2>/dev/null; then
+			info "rex $watcher watcher loaded ($PLIST_NAME)"
+		else
+			# Headless at the login window: launchd won't load agents until a desktop login,
+			# when ~/Library/LaunchAgents loads on its own. Run it in a Rex tab meanwhile.
+			info "rex $watcher: launchd can't load until a desktop login; meanwhile: rex window new $watcher --focus=false -- rex do --all $SCRIPT_DIR/../../configs/rex/$watcher.lua"
+		fi
+	done
 fi

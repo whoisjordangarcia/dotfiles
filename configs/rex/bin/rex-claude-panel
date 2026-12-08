@@ -157,6 +157,12 @@ width() { local s; s=$(stty size </dev/tty 2>/dev/null); echo "${s#* }"; }
 
 stats=""; fetched=0
 fetch() { stats=$("${stats_cmd[@]}" 2>/dev/null); fetched=$(date +%s); }
+# Timed refreshes reuse a summary under a minute old: each window's floating panel would otherwise parse the transcripts itself.
+summary="${XDG_CACHE_HOME:-$HOME/.cache}/ai-stats/summary.json"
+fetch_shared() {
+  local m; m=$(stat -f %m "$summary" 2>/dev/null || stat -c %Y "$summary" 2>/dev/null) || m=0
+  if [ $(( $(date +%s) - m )) -lt 60 ]; then stats=$(cat "$summary"); fetched=$(date +%s); else fetch; fi
+}
 
 draw() {
   local out foot
@@ -171,7 +177,7 @@ draw() {
 # Polls once a second rather than trapping WINCH: bash 3.2's read isn't interrupted by it.
 trap 'tput cnorm 2>/dev/null' EXIT
 tput civis 2>/dev/null
-fetch
+fetch_shared
 while :; do
   draw
   drawn=$(width)
@@ -180,7 +186,7 @@ while :; do
       [ "$key" = q ] && exit 0
       fetch; break
     fi
-    [ $(( $(date +%s) - fetched )) -ge "$every" ] && { fetch; break; }
+    [ $(( $(date +%s) - fetched )) -ge "$every" ] && { fetch_shared; break; }
     [ "$(width)" != "$drawn" ] && break
   done
 done
