@@ -27,6 +27,7 @@ component_installation=(
   rift/mac
   ghostty/mac
   rex
+  rex-question
   terminal-browser
   # code
   lazygit/mac

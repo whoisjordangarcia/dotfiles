@@ -10,6 +10,7 @@ component_installation=(
 	vim-starter
 	tmux
 	rex
+	rex-question
 	zmx/linux
 	starship
 	fastfetch

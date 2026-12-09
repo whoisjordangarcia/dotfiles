@@ -15,6 +15,7 @@ component_installation=(
 	vim
 	tmux
 	rex
+	rex-question
 	zmx/linux
 	bat/linux
 	ghostty/linux

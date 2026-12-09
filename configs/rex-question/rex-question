@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""rex-question: pick answers to a session's open main-thread inbox items (see README.md next to this file).
+
+usage: rex-question [--session S] [--all] [--main BLOCK]        the picker (a TUI)
+       rex-question list [--json] [--session S] [--all]         the open items, parsed
+       rex-question answer ID CHOICE [--main BLOCK] [--dry-run] deliver one answer; CHOICE is an option's
+                                                                number or letter, anything else is free text
+"""
+import json
+import locale
+import os
+import re
+import subprocess
+import sys
+import textwrap
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HOME = Path(os.environ.get("REX_MAIN_DIR") or Path.home() / ".rex-main").expanduser()
+TICKET_RE = re.compile(r"^([A-Z][A-Z0-9]{1,9}-\d{1,6})\b")
+PR_RE = re.compile(r"\(PRs? #\d+[^)]*\)|PRs? #\d+|#\d{3,6}\b")
+LINE_RE = re.compile(r"^- \[ \] (\S+) · (\S+) · (.*)$")
+RECOMMEND_RE = re.compile(r"recommend|best guess|\blean\b", re.I)
+MULTI_RE = re.compile(r"\bpick any\b|'(?:all|both)'[^.]*'none'", re.I)
+
+
+@dataclass
+class Item:
+    id: str
+    owner: str
+    text: str
+    ticket: str = ""
+    title: str = ""
+    pr: str = ""
+    ask: str = ""
+    options: list = field(default_factory=list)  # [{"key", "text", "recommended"}]
+    note: str = ""
+    multi: bool = False
+
+    def as_dict(self):
+        return {k: getattr(self, k) for k in ("id", "owner", "ticket", "title", "pr", "ask", "options", "note", "multi")}
+
+
+def session_slug(label):
+    """Same rule as rexinbox-data: the inbox owner of a session's items is its label, slugged."""
+    return re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "session"
+
+
+
+def split_options(text):
+    """(before, [(key, text)], after) for the first run of (a)(b)… or (1)(2)… markers, else (text, [], "").
+    Parenthesised markers win; bare `a)` / `1)` markers are only tried when fewer than two were found."""
+    for pattern in (r"\(({k})\)\s", r"(?:(?<=^)|(?<=[\s:;,.]))({k})\)\s"):
+        for seq in ("abcdefgh", "ABCDEFGH", "123456789"):
+            spans, pos = [], 0
+            for k in seq:
+                m = re.compile(pattern.format(k=re.escape(k))).search(text, pos)
+                if not m:
+                    break
+                spans.append((k, m.start(), m.end()))
+                pos = m.end()
+            if len(spans) >= 2:
+                opts = []
+                for i, (k, _, end) in enumerate(spans):
+                    stop = spans[i + 1][1] if i + 1 < len(spans) else len(text)
+                    opts.append((k, text[end:stop]))
+                before = text[:spans[0][1]]
+                last_key, last = opts[-1]
+                # The last option runs to the end of the line; a following sentence is a note, not the option.
+                m = re.search(r"[.?]\s+(?=(?:[A-Z]|UPDATE|Note|Either|Reports?|Detail|Drafts?)\S)", last)
+                after = ""
+                if m:
+                    after, last = last[m.end():].strip(), last[:m.start()]
+                opts[-1] = (last_key, last)
+                return before, [(k.lower() if k.isalpha() else k, clean_option(t)) for k, t in opts], after
+    return text, [], ""
+
+
+def clean_option(t):
+    t = t.strip()
+    t = re.sub(r"(?:[,;]\s*(?:or|and)?|\s+or)$", "", t).strip()
+    return t.rstrip(",;.?").strip()
+
+
+def parse_header(head):
+    """ticket, title, pr from the part of an item before its ' — '."""
+    ticket = title = pr = ""
+    head = head.strip()
+    if head.lower().startswith("no ticket ·"):
+        head = head.split("·", 1)[1].strip()
+    m = TICKET_RE.match(head)
+    if m:
+        ticket, head = m.group(1), head[m.end():].strip()
+    pm = PR_RE.search(head)
+    if pm:
+        pr = ", ".join(re.findall(r"#(\d+)", pm.group(0)))
+        head = (head[:pm.start()] + head[pm.end():]).strip()
+    title = re.sub(r"\s+", " ", head).strip(" ,;:")
+    return ticket, title, pr
+
+
+def parse_item(line):
+    m = LINE_RE.match(line.rstrip("\n"))
+    if not m:
+        return None
+    it = Item(id=m.group(1), owner=m.group(2), text=m.group(3).strip())
+    text = it.text
+    if " — " in text:
+        head, body = text.split(" — ", 1)
+        it.ticket, it.title, it.pr = parse_header(head)
+    else:
+        body = text
+        tm = TICKET_RE.match(body)
+        if tm:
+            it.ticket = tm.group(1)
+    before, opts, after = split_options(body)
+    if not opts:
+        yn = re.search(r"\?\s*(?:\(?\s*recommend(?:ed)?\s+(yes|no)\s*\)?)?\s*[.(]?\s*(?:yes\s*/\s*no|y/n)\.?\s*$|\?\s*\((?:recommend)\s+(yes|no)\)\s*$", body, re.I)
+        if yn:
+            rec = (yn.group(1) or yn.group(2) or "").lower()
+            before = body[:yn.start() + 1]
+            opts = [("1", "yes"), ("2", "no")]
+            it.options = [{"key": k, "text": t, "recommended": t == rec} for k, t in opts]
+    if not opts:
+        ef = re.search(r"\bAnswer ([A-Za-z0-9]) or ([A-Za-z0-9])\.?\s*$", body)
+        if ef:
+            before = body[:ef.start()]
+            opts = [(ef.group(1).lower(), ef.group(1)), (ef.group(2).lower(), ef.group(2))]
+    if opts and not it.options:
+        it.options = [{"key": k, "text": t, "recommended": bool(RECOMMEND_RE.search(t))} for k, t in opts]
+        it.multi = bool(MULTI_RE.search(body))
+    ask = re.sub(r"\s*(?:Options(?: once she replies)?|Pick(?: any)?|Pick one|Then):?\s*$", "", before.strip(), flags=re.I)
+    it.ask = ask.strip(" ;,") if opts else body.strip()
+    it.note = after
+    return it
+
+
+def apply_sidecar(it, path):
+    """questions/<id>.json overrides what the prose parse found, field by field."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return it
+    for k in ("ticket", "title", "ask", "note"):
+        if data.get(k):
+            setattr(it, k, str(data[k]))
+    if "multiSelect" in data:
+        it.multi = bool(data["multiSelect"])
+    if data.get("pr"):
+        it.pr = str(data["pr"]).lstrip("#")
+    if isinstance(data.get("options"), list) and data["options"]:
+        rec = data.get("recommended")
+        opts = []
+        for i, o in enumerate(data["options"]):
+            if isinstance(o, dict):
+                key, text = str(o.get("key") or chr(ord("a") + i)), str(o.get("text") or o.get("label") or "")
+                flag = bool(o.get("recommended"))
+            else:
+                key, text, flag = chr(ord("a") + i), str(o), False
+            if rec is not None and (rec == key or rec == i or rec == text):
+                flag = True
+            opts.append({"key": key.lower(), "text": text, "recommended": flag})
+        it.options = opts
+    return it
+
+
+def load_items(owner=None):
+    try:
+        lines = (HOME / "inbox.md").read_text().splitlines()
+    except OSError:
+        return []
+    items = []
+    for line in lines:
+        it = parse_item(line)
+        if not it or (owner and it.owner != owner):
+            continue
+        items.append(apply_sidecar(it, HOME / "questions" / f"{it.id}.json"))
+    return items
+
+
+def pr_list(pr):
+    return pr.replace(", ", ", #")
+
+
+def picked_text(it, keys):
+    """'(a,c) text a; text c' for the options with these keys, in option order."""
+    picked = [o for o in it.options if o["key"] in keys]
+    return f"({','.join(o['key'] for o in picked)}) " + "; ".join(o["text"] for o in picked)
+
+
+def choice_text(it, choice):
+    """The answer for an option's key or number (several, comma-separated, on a multi-select item), else the
+    choice itself as free text."""
+    c = choice.strip()
+    parts = [p for p in re.split(r"[,\s]+", c.lower()) if p] if it.multi else [c.lower()]
+    keys = set()
+    for p in parts:
+        o = next((o for i, o in enumerate(it.options) if p == o["key"] or p == str(i + 1)), None)
+        if not o:
+            return c
+        keys.add(o["key"])
+    return picked_text(it, keys) if keys else c
+
+
+
+def sh(*cmd, timeout=10):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout, r.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+
+
+def rex_json(*args):
+    code, out, _ = sh("rex", *args, "--json")
+    try:
+        return json.loads(out) if code == 0 else None
+    except json.JSONDecodeError:
+        return None
+
+
+def current_session(arg=None):
+    """(session id, label) for --session (an id or a label) or for the session this pane runs in."""
+    sessions = (rex_json("ls") or {}).get("sessions") or []
+    if arg:
+        for s in sessions:
+            if arg in (s["session_id"], s.get("label")) or session_slug(s.get("label") or "") == session_slug(arg):
+                return s["session_id"], s.get("label") or ""
+        return None, arg
+    sid = (rex_json("whoami") or {}).get("session_id")
+    label = next((s.get("label") or "" for s in sessions if s["session_id"] == sid), "")
+    return sid, label
+
+
+def blocks_of(window):
+    out = []
+    for layer in window.get("layers") or []:
+        out += [b["block_id"] for b in layer.get("blocks") or []]
+    return out
+
+
+def session_targets(owner):
+    """(session id, orchestrator block, main-thread block) of the Rex session whose slug is `owner`. When several
+    sessions share that slug, this pane's own session wins, then the first with a ◆ orchestrator tab."""
+    sessions = (rex_json("ls") or {}).get("sessions") or []
+    sids = [s["session_id"] for s in sessions if session_slug(s.get("label") or "") == owner]
+    if len(sids) > 1:
+        mine = (rex_json("whoami") or {}).get("session_id")
+        sids.sort(key=lambda sid: sid != mine)
+    me = os.environ.get("REX_BLOCK")
+    for sid in sids:
+        windows = (rex_json("window", "ls", "-s", sid) or {}).get("windows") or []
+        orch = next((w for w in windows if w.get("label") == "◆ orchestrator"), None) \
+            or next((w for w in windows if (w.get("label") or "").startswith("◆")), None)
+        if not orch:
+            continue
+        lead = next((w for w in windows if w.get("label") == "main-thread"), None)
+        orch_block = orch.get("focused_block_id") or (blocks_of(orch) or [None])[0]
+        lead_block = next((b for b in blocks_of(lead) if b != me), None) if lead else None
+        return sid, orch_block, lead_block
+    return (sids[0] if sids else None), None, None
+
+
+def send_line(session_id, block_id, text):
+    """This Rex build has no `rex send --submit`: paste, then Enter."""
+    code, _, err = sh("rex", "send", "-s", session_id, "-b", block_id, text)
+    if code == 0:
+        code, _, err = sh("rex", "send-key", "-s", session_id, "-b", block_id, "enter")
+    return code == 0, err.strip()
+
+
+def tick(item_id):
+    """Flip `- [ ]` to `- [x]` on the item's line in place: one byte, so an orchestrator appending at the same
+    moment can't lose a line the way a read-and-rewrite could."""
+    path = HOME / "inbox.md"
+    with open(path, "r+b") as f:
+        data = f.read()
+        m = re.search(rb"(?m)^- \[ \] " + re.escape(item_id.encode()) + rb" \xc2\xb7 ", data)
+        if not m:
+            return False
+        f.seek(m.start() + 3)
+        f.write(b"x")
+    return True
+
+
+def deliver(it, answer, main_block=None, dry_run=False):
+    """Send `resolved <id>: <answer>` to the owner's orchestrator, tick the line, echo it to the main-thread.
+    Returns (ok, message)."""
+    msg = f"resolved {it.id}: {answer}"
+    sid, orch, lead = session_targets(it.owner)
+    if not sid or not orch:
+        return False, f"no '◆ orchestrator' tab for owner '{it.owner}' (no Rex session slugs to it)"
+    lead = main_block or lead
+    if dry_run:
+        return True, f"would send to {orch}: {msg}" + (f"; echo to {lead}" if lead else "")
+    ok, err = send_line(sid, orch, msg)
+    if not ok:
+        return False, f"send to orchestrator failed: {err or 'rex send error'}"
+    tick(it.id)
+    if lead:
+        send_line(sid, lead, f"[rex-question] {msg} (sent to ◆ orchestrator, inbox line ticked; nothing to relay)")
+    return True, msg
+
+
+
+def arg_value(args, flag):
+    if flag in args:
+        i = args.index(flag)
+        if i + 1 < len(args):
+            v = args[i + 1]
+            del args[i:i + 2]
+            return v
+    return None
+
+
+def arg_flag(args, flag):
+    if flag in args:
+        args.remove(flag)
+        return True
+    return False
+
+
+def cmd_list(args):
+    as_json, show_all = arg_flag(args, "--json"), arg_flag(args, "--all")
+    session = arg_value(args, "--session")
+    owner = None
+    if not show_all:
+        _, label = current_session(session)
+        owner = session_slug(label) if label else None
+    items = load_items(owner)
+    if as_json:
+        print(json.dumps([i.as_dict() for i in items], indent=2, ensure_ascii=False))
+        return 0
+    for i, it in enumerate(items, 1):
+        head = " ".join(x for x in (it.ticket or "⌀", it.title, f"(PR #{pr_list(it.pr)})" if it.pr else "") if x)
+        print(f"{i}. {head}   [{it.id}]\n   {it.ask}")
+        for o in it.options:
+            box = "[ ] " if it.multi else ""
+            print(f"   {box}({o['key']}) {o['text']}{'  ★ recommended' if o['recommended'] else ''}")
+        if it.note:
+            print(f"   note: {it.note}")
+    return 0
+
+
+def cmd_answer(args):
+    dry, main_block = arg_flag(args, "--dry-run"), arg_value(args, "--main")
+    if len(args) < 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    item_id, choice = args[0], " ".join(args[1:])
+    it = next((i for i in load_items() if i.id == item_id), None)
+    if not it:
+        print(f"rex-question: no open item {item_id}", file=sys.stderr)
+        return 1
+    ok, msg = deliver(it, choice_text(it, choice), main_block, dry)
+    print(msg, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
+
+
+
+def tui(args):
+    import curses
+
+    show_all, main_block = arg_flag(args, "--all"), arg_value(args, "--main")
+    session = arg_value(args, "--session")
+    _, label = current_session(session)
+    owner = None if show_all else session_slug(label or "session")
+    title = "all sessions" if show_all else (label or owner)
+
+    def stamp():
+        out = []
+        for p in (HOME / "inbox.md", HOME / "questions"):
+            try:
+                out.append(p.stat().st_mtime_ns)
+            except OSError:
+                out.append(0)
+        return tuple(out)
+
+    def run(scr):
+        curses.curs_set(0)
+        curses.use_default_colors()
+        for n, fg in enumerate((curses.COLOR_CYAN, curses.COLOR_GREEN, curses.COLOR_YELLOW, curses.COLOR_RED), 1):
+            curses.init_pair(n, fg, -1)
+        CYAN, GREEN, YELLOW, RED = (curses.color_pair(n) for n in range(1, 5))
+        DIM = curses.A_DIM
+        scr.timeout(2000)
+
+        items, seen = load_items(owner), stamp()
+        cur = [0, 0]  # item index, row within the item (options, then "other")
+        top = 0
+        flash = ("", 0)
+        checked = {}  # item id -> keys checked on a multi-select item
+
+        def rows(it):
+            return len(it.options) + 1
+
+        def clamp():
+            if not items:
+                cur[:] = [0, 0]
+                return
+            cur[0] = max(0, min(cur[0], len(items) - 1))
+            cur[1] = max(0, min(cur[1], rows(items[cur[0]]) - 1))
+
+        def put(y, x, s, attr=0):
+            h, w = scr.getmaxyx()
+            if 0 <= y < h - 1 and x < w:
+                try:
+                    scr.addnstr(y, x, s, max(0, w - x - 1), attr)
+                except curses.error:
+                    pass
+
+        def prompt(text, initial=""):
+            """A one-line editor on the bottom row. Returns the text, or None on Esc."""
+            buf = list(initial)
+            curses.curs_set(1)
+            scr.timeout(-1)
+            try:
+                while True:
+                    h, w = scr.getmaxyx()
+                    line = text + "".join(buf)
+                    scr.move(h - 1, 0)
+                    scr.clrtoeol()
+                    put_last(line[-(w - 2):], curses.A_BOLD)
+                    scr.move(h - 1, min(len(line), w - 2))
+                    ch = scr.get_wch()
+                    if ch in ("\n", "\r", curses.KEY_ENTER):
+                        return "".join(buf).strip()
+                    if ch == "\x1b":
+                        return None
+                    if ch in ("\x7f", "\b", curses.KEY_BACKSPACE):
+                        if buf:
+                            buf.pop()
+                    elif ch == "\x15":  # ctrl-u
+                        buf.clear()
+                    elif isinstance(ch, str) and ch.isprintable():
+                        buf.append(ch)
+            finally:
+                curses.curs_set(0)
+                scr.timeout(2000)
+
+        def put_last(s, attr=0):
+            h, w = scr.getmaxyx()
+            try:
+                scr.addnstr(h - 1, 0, s, w - 1, attr)
+            except curses.error:
+                pass
+
+        def confirm(it, answer):
+            nonlocal flash, items
+            ok = prompt(f"send '{answer}' to ◆ orchestrator? [Enter send · Esc cancel] ", "")
+            if ok is None:
+                flash = ("cancelled", 0)
+                return
+            # Delivery makes ~6 rex calls (3-4 s); without this the old message stays up meanwhile.
+            scr.move(scr.getmaxyx()[0] - 2, 0)
+            scr.clrtoeol()
+            put(scr.getmaxyx()[0] - 2, 0, f"sending to ◆ orchestrator: {answer}", YELLOW)
+            scr.refresh()
+            good, msg = deliver(it, answer, main_block)
+            flash = (("✓ " if good else "✗ ") + msg, 0 if good else 1)
+            if good:
+                checked.pop(it.id, None)
+                items = load_items(owner)
+                clamp()
+
+        while True:
+            h, w = scr.getmaxyx()
+            scr.erase()
+            head = f" rex-question · {title} · {len(items)} open "
+            put(0, 0, head, curses.A_BOLD | curses.A_REVERSE)
+            lines = []  # (text, attr, x, is_cursor)
+            wrap = max(20, w - 8)
+            for n, it in enumerate(items):
+                tag = it.ticket or "⌀ no ticket"
+                pr = f" · PR #{pr_list(it.pr)}" if it.pr else ""
+                lines.append((f"{n + 1:>2} {tag}{pr}", CYAN | curses.A_BOLD, 0, False, "", it.id))
+                for ln in textwrap.wrap(it.title, wrap)[:2]:
+                    lines.append((f"   {ln}", curses.A_BOLD, 0, False, None, None))
+                ask = textwrap.wrap(it.ask, wrap)
+                if len(ask) > 6:
+                    ask = ask[:6]
+                    ask[-1] = ask[-1][:wrap - 1] + "…"
+                for ln in ask:
+                    lines.append((f"    {ln}", 0, 0, False, None, None))
+                for r, o in enumerate(it.options + [{"key": "o", "text": "other… (type an answer)", "recommended": False}]):
+                    on = (n, r) == tuple(cur)
+                    star = "  ★" if o["recommended"] else ""
+                    box = ""
+                    if it.multi:
+                        box = "    " if o["key"] == "o" else ("[x] " if o["key"] in checked.get(it.id, ()) else "[ ] ")
+                    body = textwrap.wrap(f"{box}({o['key']}) {o['text']}", wrap - 2) or [""]
+                    for k, ln in enumerate(body):
+                        attr = (GREEN if o["recommended"] else 0) | (curses.A_REVERSE if on else 0)
+                        if o["key"] == "o":
+                            attr |= DIM
+                        prefix = ("  › " if on else "    ") if k == 0 else "      "
+                        lines.append((prefix + ln + (star if k == len(body) - 1 else ""), attr, 0, on, None, None))
+                if it.note:
+                    for ln in textwrap.wrap(it.note, wrap)[:2]:
+                        lines.append((f"    {ln}", DIM, 0, False, None, None))
+                lines.append(("", 0, 0, False, None, None))
+            if not items:
+                lines.append((f"  No open questions for {title}.", DIM, 0, False, None, None))
+            view = h - 3
+            cursor_at = next((i for i, l in enumerate(lines) if l[3]), 0)
+            item_at = next((i for i, l in enumerate(lines) if items and l[5] == items[cur[0]].id), 0)
+            item_end = next((i for i in range(item_at, len(lines)) if not lines[i][0]), len(lines)) - 1
+            # Show the whole current item when it fits, else at least the cursor.
+            if item_end - item_at < view:
+                if item_at < top:
+                    top = item_at
+                elif item_end >= top + view:
+                    top = item_end - view + 1
+            if cursor_at < top:
+                top = cursor_at
+            elif cursor_at >= top + view:
+                top = cursor_at - view + 1
+            for y, (text, attr, x, _, extra, iid) in enumerate(lines[top:top + view], start=1):
+                put(y, x, text, attr)
+                if iid:
+                    put(y, max(len(text) + 2, w - len(iid) - 2), iid, DIM)
+            msg, bad = flash
+            put(h - 2, 0, msg, (RED if bad else YELLOW))
+            if items and items[cur[0]].multi:
+                put_last(" ↑↓ move · ←→ item · Space/1-9/a-h check · Enter send checked · o other · q quit", DIM)
+            else:
+                put_last(" ↑↓ move · ←→ item · 1-9/a-h pick · Enter pick · o other · r reload · q quit", DIM)
+            scr.refresh()
+
+            try:
+                ch = scr.get_wch()
+            except curses.error:
+                ch = None
+            if ch is None:
+                if stamp() != seen:
+                    seen = stamp()
+                    keep = items[cur[0]].id if items else None
+                    items = load_items(owner)
+                    cur[0] = next((i for i, it in enumerate(items) if it.id == keep), cur[0])
+                    clamp()
+                continue
+            if ch == curses.KEY_RESIZE:
+                continue
+            flash = ("", 0)
+            if ch in ("q", "\x1b"):
+                return
+            if ch == "r":
+                items, seen = load_items(owner), stamp()
+                clamp()
+                continue
+            if not items:
+                continue
+            it = items[cur[0]]
+            if ch in (curses.KEY_DOWN, "j"):
+                if cur[1] < rows(it) - 1:
+                    cur[1] += 1
+                elif cur[0] < len(items) - 1:
+                    cur[:] = [cur[0] + 1, 0]
+            elif ch in (curses.KEY_UP, "k"):
+                if cur[1] > 0:
+                    cur[1] -= 1
+                elif cur[0] > 0:
+                    cur[0] -= 1
+                    cur[1] = rows(items[cur[0]]) - 1
+            elif ch in (curses.KEY_RIGHT, "\t", "J", "l", curses.KEY_NPAGE):
+                cur[:] = [min(cur[0] + 1, len(items) - 1), 0]
+            elif ch in (curses.KEY_LEFT, curses.KEY_BTAB, "K", "h", curses.KEY_PPAGE):
+                cur[:] = [max(cur[0] - 1, 0), 0]
+            elif ch in ("\n", "\r", curses.KEY_ENTER) or ch == "o":
+                if ch == "o" or cur[1] >= len(it.options):
+                    text = prompt(f"{it.id}: ")
+                    if text:
+                        confirm(it, text)
+                elif it.multi:
+                    if checked.get(it.id):
+                        confirm(it, picked_text(it, checked[it.id]))
+                    else:
+                        flash = ("nothing checked: Space checks an option, Enter sends the checked ones", 0)
+                else:
+                    o = it.options[cur[1]]
+                    confirm(it, f"({o['key']}) {o['text']}")
+            elif ch == " " and it.multi and cur[1] < len(it.options):
+                checked.setdefault(it.id, set()).symmetric_difference_update({it.options[cur[1]]["key"]})
+            elif isinstance(ch, str) and (ch.isdigit() or ch in "abcdefgh"):
+                idx = next((i for i, o in enumerate(it.options) if o["key"] == ch or (ch.isdigit() and str(i + 1) == ch)), None)
+                if idx is not None:
+                    cur[1] = idx
+                    o = it.options[idx]
+                    if it.multi:
+                        checked.setdefault(it.id, set()).symmetric_difference_update({o["key"]})
+                    else:
+                        confirm(it, f"({o['key']}) {o['text']}")
+
+    locale.setlocale(locale.LC_ALL, "")
+    os.environ.setdefault("ESCDELAY", "25")
+    curses.wrapper(run)
+    return 0
+
+
+def main(argv):
+    args = list(argv)
+    if args and args[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    if args and args[0] == "list":
+        return cmd_list(args[1:])
+    if args and args[0] == "answer":
+        return cmd_answer(args[1:])
+    return tui(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

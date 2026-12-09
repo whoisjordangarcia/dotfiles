@@ -103,6 +103,19 @@ You absorb all the noise. Main only hears from you for an action or the end.
      rex send --submit -b "$REX_MAIN_BLOCK" "[inbox] <slug>: new action $id"
    }
    ```
+   When it is a choice, also write `~/.rex-main/questions/$id.json` so the
+   `rex-question` pane beside main can offer it as a pick list (without it the
+   pane parses `(a) … (b) …` from the line):
+   ```json
+   {"ticket": "NES-1234", "title": "<Linear title>", "pr": 5710,
+    "ask": "<the question, one or two plain sentences>",
+    "options": ["<option a, spelled out>", "<option b>"], "recommended": 0,
+    "multiSelect": false}
+   ```
+   Set `multiSelect: true` when the user may pick several (e.g. "which of
+   these to file"). The pane sends `resolved <id>: (<letter>) <option text>`
+   here, or `(a,c) <text a>; <text c>` for several, ticks the line and tells
+   main.
    That is the **only** time you ping main for it. Don't ask again, and don't ask
    in your own tab. Carry on with whatever doesn't depend on it, and wait for
    `resolved <id>` to arrive here.
