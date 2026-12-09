@@ -28,6 +28,7 @@ component_installation=(
   ghostty/mac
   rex
   rexinbox
+  rex-question
   terminal-browser
   # code
   lazygit/mac
