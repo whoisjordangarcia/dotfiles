@@ -51,6 +51,7 @@ reference doc.
 | `bin/dot`, any `script/*_components.sh` | `bash script/dot_test.sh` (also pins system detection and that every listed component has a `setup.sh`) |
 | `script/git/setup.sh`, `configs/git/.gitconfig.template` | `bash script/git/setup_test.sh` |
 | `script/skills/setup.sh`, `script/agents/setup.sh` | `bash script/skills/setup_test.sh` |
+| `configs/backup-exclusions/paths.sh`, `script/backup-exclusions/` | `bash script/backup-exclusions/mac/setup_test.sh` |
 | `script/windows_*`, `.gitattributes`, `detect_system` in `bin/dot` | `bash script/windows_test.sh` |
 | anything, before committing | `./bin/dot test` — every suite; exit 77 = skipped on this OS/hardware |
 

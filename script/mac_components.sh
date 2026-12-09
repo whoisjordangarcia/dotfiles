@@ -45,4 +45,5 @@ component_installation=(
   sunshine/mac
   appearance-watcher/mac
   sd-backup/mac
+  backup-exclusions/mac
 )
