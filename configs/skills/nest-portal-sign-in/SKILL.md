@@ -1,6 +1,6 @@
 ---
 name: nest-portal-sign-in
-description: Sign into the Nest provider portal or patient navigator in any environment — local dev, STG, or TST — using browser automation. Use when asked to sign in, login, or authenticate to the provider portal or patient navigator; when validating/verifying/testing a UI change; or during acceptance testing on STG/TST. Triggers on: sign in to portal, login to portal, portal sign in, authenticate portal, open portal, validate portal change, verify portal UI, check portal, test portal feature, sign in to stg portal, sign in to tst portal, acceptance testing on stg, validate on stg, validate on tst, sign in as patient, patient login, open patient navigator, test patient app, patient sign in.
+description: Sign into the Nest provider portal or patient navigator in any environment — local dev, STG, or TST — using browser automation. Use when asked to sign in or log in to either app (as a provider or as a patient), when validating or testing a portal or patient-app UI change, or during acceptance testing on STG/TST.
 version: 0.3.0
 user-invocable: true
 ---

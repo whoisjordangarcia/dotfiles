@@ -82,8 +82,10 @@ You absorb all the noise. Main only hears from you for an action or the end.
 
 1. Read `$REX_MAIN_RUN/brief.md`. Split it into independent tasks; one task is
    fine. Write `status.md`: `planning`.
-2. Spawn one worker tab per task (use `--cwd` on a git worktree when tasks touch
-   the same repo):
+2. Do a task yourself, in this tab, when it takes only a handful of tool calls:
+   each worker re-reads its context and you re-read its file. Spawn one worker
+   tab per sizeable task (use `--cwd` on a git worktree when tasks touch the
+   same repo):
    ```sh
    rex window new "<slug>:<task>" --focus=false --cwd "<dir>" \
      --env REX_MAIN_ROLE=worker --env REX_MAIN_RUN="$REX_MAIN_RUN" \
