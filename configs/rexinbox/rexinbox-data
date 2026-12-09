@@ -1,0 +1,1864 @@
+#!/usr/bin/env python3
+"""rexinbox-data: the data and actions behind the rexinbox TUI (see README.md next to this file).
+
+usage: rexinbox-data json [--linear]        snapshot of tickets, tabs and resumable sessions
+       rexinbox-data focus SESSION [WINDOW] show that tab in the Rex app
+       rexinbox-data resume CLAUDE_SESSION [--dry-run]  reopen a closed session in its group's Rex session
+       rexinbox-data sort [--dry-run]       rename tabs to the scheme, then place each in its session
+       rexinbox-data rename|place [--dry-run]   just one of those two steps
+       rexinbox-data priority add|rm <TICKET|window id|here>   mark/unmark ▲ Priority and move that tab now
+       rexinbox-data priority ls
+       rexinbox-data pin TICKET             pin/unpin the ticket's Linear project (▣ session)
+       rexinbox-data new TICKET [--prompt TEXT] [--dry-run]  new worker for the ticket in its group's session
+       rexinbox-data reply ID TEXT          type "ID: TEXT" into main's pane, without Enter
+       rexinbox-data dismiss CLAUDE_SESSION hide a closed session for good
+       rexinbox-data open URL               open a URL on the Rex client's machine
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "ai-stats"))
+try:
+    import ai_stats
+except Exception:  # cost is optional; the TUI still works without it
+    ai_stats = None
+
+HOME = Path(os.environ.get("REXINBOX_HOME") or Path.home() / ".rex-main").expanduser()
+REGISTRY = HOME / "sessions"
+CLAUDE_PIDS = Path.home() / ".claude" / "sessions"
+PROJECTS = Path.home() / ".claude" / "projects"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "rexinbox"
+LINEAR_REFRESH = int(os.environ.get("REXINBOX_LINEAR_REFRESH", "300"))
+CLOSED_DAYS = float(os.environ.get("REXINBOX_CLOSED_DAYS", "14"))
+SORT_STATES = [x.strip() for x in os.environ.get(
+    "REXINBOX_SORT_STATES", "In Progress,In Review,Acceptance Testing on TST,Acceptance Testing on STG").split(",") if x.strip()]
+SORT_EXCLUDE = [x.strip() for x in os.environ.get("REXINBOX_SORT_EXCLUDE", "").split(",") if x.strip()]
+UNSORTED_TYPES = {"backlog", "triage", "completed", "canceled", "duplicate"}
+SHELLS = {"zsh", "bash", "fish", "sh", "dash", "nu", "pwsh"}
+ENV_FILE = Path(os.environ.get("REXINBOX_LINEAR_ENV_FILE") or "~/.config/nest-skills/linear.env").expanduser()
+ASSIGNEE = os.environ.get("REXINBOX_LINEAR_ASSIGNEE", "me")
+STATE_TYPES = [t.strip() for t in os.environ.get("REXINBOX_LINEAR_STATES", "unstarted,started").split(",") if t.strip()]
+TICKET_RE = re.compile(r"\b([A-Z][A-Z0-9]{1,9})-(\d{1,6})\b")
+PR_RE = re.compile(r"PR #(\d+)")
+FIELDS = ("claude_session_id", "cwd", "branch", "rex_session", "rex_window", "rex_block", "label", "ticket",
+          "orch", "started_at", "last_state", "closed_at")
+
+
+def sh(*cmd, timeout=10):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.stdout if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def rex_json(*args):
+    """`rex ARGS --json`, parsed. `--json` goes before a `--`, so it never lands in the command after it."""
+    args = list(args)
+    at = args.index("--") if "--" in args else len(args)
+    try:
+        return json.loads(sh("rex", *args[:at], "--json", *args[at:]) or "null")
+    except json.JSONDecodeError:
+        return None
+
+
+def iso_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_ts(v):
+    if v in (None, ""):
+        return None
+    if isinstance(v, (int, float)):
+        return v / 1000 if v > 1e11 else float(v)
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def tickets_in(text, keys=None):
+    found = []
+    for m in TICKET_RE.finditer((text or "").upper()):
+        tid = m.group(0)
+        if (not keys or m.group(1) in keys) and tid not in found:
+            found.append(tid)
+    return found
+
+
+def short_label(label):
+    return (label or "").split(" · ")[0].strip()
+
+
+GENERIC_LABEL = re.compile(r"^(claude|shell|zsh|bash|fish|window [0-9a-f]{6,})$", re.I)
+
+
+def tab_name(tab):
+    """'session › tab', leaving out a tab label the terminal made up ("Claude", "Window 60ec94a5")."""
+    label = "" if GENERIC_LABEL.match(tab.label or "") else tab.label
+    return " › ".join(x for x in (short_label(tab.session_label), label) if x)
+
+
+def fmt_age(secs):
+    if secs is None:
+        return ""
+    m = int(secs // 60)
+    if m < 60:
+        return f"{m}m"
+    h, m = divmod(m, 60)
+    if h < 24:
+        return f"{h}h{m:02d}"
+    d, h = divmod(h, 24)
+    return f"{d}d{h:02d}h"
+
+
+def fmt_cost(v):
+    return f"~${v:,.2f}" if v else ""
+
+
+def write_registry(sid, values):
+    """Merge into sessions/<sid>.json, filling only fields that are still unset; atomic tmp + rename."""
+    REGISTRY.mkdir(parents=True, exist_ok=True)
+    path = REGISTRY / f"{sid}.json"
+    try:
+        old = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        old = {}
+    merged = {k: old.get(k) if old.get(k) is not None else values.get(k) for k in FIELDS}
+    merged.update({k: v for k, v in old.items() if k not in FIELDS})
+    if merged == old:
+        return
+    tmp = path.with_name(f".{sid}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(merged, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def linear_key():
+    key = os.environ.get("LINEAR_API_KEY")
+    if key:
+        return key
+    try:
+        for line in ENV_FILE.read_text().splitlines():
+            line = line.strip().removeprefix("export ").strip()
+            if line.startswith("LINEAR_API_KEY="):
+                return line.split("=", 1)[1].strip().strip("'\"")
+    except OSError:
+        pass
+    return None
+
+
+ISSUE_FIELDS = "identifier title url description state { name type position } labels { nodes { name color } } project { id name } attachments { nodes { url metadata } }"
+STATE_FILTER = "state: {type: {in: $types}}"
+
+
+PR_TTL = 60
+PR_FIELDS = ("number state isDraft url reviewDecision labels(first: 20) { nodes { name } } "
+             "reviewThreads(first: 100) { nodes { isResolved } } "
+             "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }")
+
+
+def pr_query(urls):
+    """One GraphQL query for every PR URL, one alias per PR; returns (query, {alias: url})."""
+    parts, aliases = [], {}
+    for i, url in enumerate(sorted(set(urls))):
+        m = re.search(r"github\.com/([^/]+)/([^/]+)/pull/(\d+)", url)
+        if not m:
+            continue
+        alias = f"pr{i}"
+        aliases[alias] = url
+        parts.append(f'{alias}: repository(owner: "{m.group(1)}", name: "{m.group(2)}") '
+                     f'{{ pullRequest(number: {m.group(3)}) {{ {PR_FIELDS} }} }}')
+    return ("query { " + " ".join(parts) + " }" if parts else ""), aliases
+
+
+def pr_summary(pr):
+    """The facts the PR cell shows, from one pullRequest node."""
+    rollup = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("statusCheckRollup") or {}
+    state = "draft" if pr.get("isDraft") and pr.get("state") == "OPEN" else (pr.get("state") or "").lower()
+    return {
+        "number": pr.get("number"), "state": state,
+        "ci": {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "running",
+               "EXPECTED": "running"}.get(rollup.get("state") or "", ""),
+        "unresolved": sum(not t.get("isResolved") for t in (pr.get("reviewThreads") or {}).get("nodes") or []),
+        "review": {"APPROVED": "approved", "CHANGES_REQUESTED": "changes",
+                   "REVIEW_REQUIRED": "waiting"}.get(pr.get("reviewDecision") or "", ""),
+        "sequester": any(l.get("name") == "sequester-approved" for l in (pr.get("labels") or {}).get("nodes") or []),
+    }
+
+
+def fetch_prs(urls, force=False):
+    """({url: summary}, error) for these PR URLs: one `gh api graphql` call, cached PR_TTL seconds."""
+    path = CACHE / "prs.json"
+    key = sorted(set(urls))
+    try:
+        hit = json.loads(path.read_text())
+        if not force and hit.get("key") == key and time.time() - hit["at"] < PR_TTL:
+            return hit["prs"], hit.get("error")
+    except (OSError, ValueError, KeyError):
+        pass
+    query, aliases = pr_query(urls)
+    prs, err = {}, None
+    if query:
+        try:
+            r = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"], capture_output=True, text=True, timeout=30)
+            data = json.loads(r.stdout or "{}").get("data") or {}
+            if r.returncode and not data:
+                err = "PR details unavailable: " + ((r.stderr or "gh failed").strip().splitlines() or ["gh failed"])[-1]
+            for alias, url in aliases.items():
+                node = (data.get(alias) or {}).get("pullRequest")
+                if node:
+                    prs[url] = pr_summary(node)
+        except FileNotFoundError:
+            err = "PR details unavailable: gh isn't installed"
+        except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+            err = f"PR details unavailable: {type(e).__name__}"
+    CACHE.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".prs.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"at": time.time(), "key": key, "prs": prs, "error": err}))
+    os.replace(tmp, path)
+    return prs, err
+
+
+CI_GLYPH = {"pass": ("✓", "green"), "fail": ("✗", "red"), "running": ("◌", "yellow")}
+REVIEW_GLYPH = {"approved": ("✓", "green"), "changes": ("✗", "red"), "waiting": ("…", "dim")}
+
+
+def pr_cell(num, pr):
+    """#N, CI glyph, unresolved comments (3c), approval glyph, ⊛ for sequester-approved, then draft/merged/closed."""
+    out = span(f"#{num}")
+    if not pr:
+        return out
+    if g := CI_GLYPH.get(pr["ci"]):
+        out += span(" " + g[0], g[1])
+    if pr["unresolved"]:
+        out += span(f" {pr['unresolved']}c", "yellow")
+    if g := REVIEW_GLYPH.get(pr["review"]):
+        out += span(" " + g[0], g[1])
+    if pr["sequester"]:
+        out += span(" ⊛", "green")
+    if pr["state"] in ("draft", "merged", "closed"):
+        out += span(f" {pr['state']}", "dim")
+    return out
+
+
+def pr_suffix(pr):
+    """What an In Review tab's name carries after its title, in the session main-threads' format (both write
+    it, so they must agree): 👍 approved / ✋ changes requested, the CI glyph, then unresolved threads, e.g.
+    "👍✓ 3c"; a merged or closed PR is "✅ merged" / "✖ closed"."""
+    if not pr:
+        return ""
+    if pr["state"] == "merged":
+        return "✅ merged"
+    if pr["state"] == "closed":
+        return "✖ closed"
+    head = {"approved": "👍", "changes": "✋"}.get(pr["review"], "") + (CI_GLYPH.get(pr["ci"]) or ("",))[0]
+    return " ".join(x for x in (head, f"{pr['unresolved']}c" if pr["unresolved"] else "") if x)
+
+
+SUFFIX_RE = re.compile(r"(?:\s*[✓✗◌⊛…👍👎✋]+|\s+\d+c|\s+✅ merged|\s+✖ closed)+$")
+
+
+def with_suffix(label, suffix):
+    """`label` with its old CI/comment suffix replaced by `suffix`, the title cut so the whole stays ≤ NAME_MAX."""
+    base = SUFFIX_RE.sub("", label).rstrip()
+    if not suffix:
+        return cap(base)
+    room = NAME_MAX - len(suffix) - 1
+    if len(base) > room:
+        base = base[: room - 1].rstrip() + "…"
+    return f"{base} {suffix}"
+
+
+def acceptance_criteria(description):
+    """The ticket's acceptance criteria in order (AC1 is the first), from its `### Acceptance Criteria` list."""
+    m = re.search(r"^#+\s*Acceptance Criteria\s*$(.*?)(?=^#+\s|\Z)", description or "", re.M | re.S | re.I)
+    if not m:
+        return []
+    items = re.findall(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(?:\*\*)?(?:AC\s*\d+[:.)]?\s*)?(?:\*\*)?(.+?)\s*$",
+                       m.group(1), re.M)
+    return [re.sub(r"\s+", " ", x).strip() for x in items]
+
+
+def expand_jargon(text, ac=()):
+    """Review and AC shorthand spelled out: R13-3 → review round 13, finding 3; AC6 → acceptance criterion 6
+    (its text, when the ticket's criteria are known)."""
+    text = re.sub(r"\bR(\d+)-(\d+)\b", r"review round \1, finding \2", text)
+
+    def ac_text(m):
+        n = int(m.group(1))
+        known = ac[n - 1] if 0 < n <= len(ac) else ""
+        return f"acceptance criterion {n}" + (f" ({known})" if known else "")
+
+    return re.sub(r"\bAC\s?(\d+)\b", ac_text, text)
+
+
+def cached_linear(force=False):
+    """Linear is slow and rate-limited: reuse the last answer for REXINBOX_LINEAR_REFRESH seconds."""
+    path = CACHE / "linear.json"
+    try:
+        hit = json.loads(path.read_text())
+        if not force and time.time() - hit["at"] < LINEAR_REFRESH and hit.get("query") == [ASSIGNEE, STATE_TYPES, "labels", "project", "pr_urls", "ac"]:
+            return hit["tickets"], hit.get("error")
+    except (OSError, ValueError, KeyError):
+        hit = None
+    tickets, err = fetch_linear()
+    if err and hit and hit.get("tickets"):
+        tickets = hit["tickets"]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".linear.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"at": time.time(), "query": [ASSIGNEE, STATE_TYPES, "labels", "project", "pr_urls", "ac"], "tickets": tickets, "error": err}))
+    os.replace(tmp, path)
+    return tickets, err
+
+
+def fetch_linear():
+    """Return (tickets, error). Tickets are the assignee's open issues; 'me' means the API key's user."""
+    key = linear_key()
+    if not key:
+        return [], f"no LINEAR_API_KEY (env or {ENV_FILE})"
+    if ASSIGNEE in ("", "me", "viewer"):
+        query = f"query($after: String, $types: [String!]) {{ viewer {{ assignedIssues(first: 100, after: $after, filter: {{{STATE_FILTER}}}) " \
+                f"{{ nodes {{ {ISSUE_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }} }}"
+        path, variables = ("viewer", "assignedIssues"), {"types": STATE_TYPES}
+    else:
+        by = "email" if "@" in ASSIGNEE else "id"
+        query = f"query($after: String, $a: {"ID" if by == "id" else "String"}, $types: [String!]) {{ issues(first: 100, after: $after, " \
+                f"filter: {{assignee: {{{by}: {{eq: $a}}}}, {STATE_FILTER}}}) " \
+                f"{{ nodes {{ {ISSUE_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }}"
+        path, variables = ("issues",), {"a": ASSIGNEE, "types": STATE_TYPES}
+    nodes, after = [], None
+    try:
+        for _ in range(10):
+            body = json.dumps({"query": query, "variables": {**variables, "after": after}}).encode()
+            req = urllib.request.Request("https://api.linear.app/graphql", body,
+                                         {"Authorization": key, "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = json.load(r)
+            if data.get("errors"):
+                return [], "Linear: " + data["errors"][0].get("message", "error")
+            page = data["data"]
+            for p in path:
+                page = page[p]
+            nodes += page["nodes"]
+            if not page["pageInfo"]["hasNextPage"]:
+                break
+            after = page["pageInfo"]["endCursor"]
+    except Exception as e:  # network, auth, schema: show it, keep the Rex side working
+        return [], f"Linear: {type(e).__name__}"
+    tickets = []
+    for n in nodes:
+        prs, pr_urls = [], {}
+        for a in (n.get("attachments") or {}).get("nodes") or []:
+            m = re.search(r"/pull/(\d+)", a.get("url") or "")
+            if m:
+                prs.append((m.group(1), ((a.get("metadata") or {}).get("status") or "")))
+                pr_urls[m.group(1)] = a["url"]
+        prs.sort(key=lambda p: (p[1] in ("merged", "closed", "canceled"), -int(p[0])))
+        tickets.append({"id": n["identifier"], "title": n["title"], "url": n.get("url"),
+                        "state": n["state"]["name"], "type": n["state"]["type"],
+                        "position": n["state"].get("position") or 0, "prs": prs,
+                        "labels": [[lb["name"], lb.get("color") or ""] for lb in (n.get("labels") or {}).get("nodes") or []],
+                        "project": n.get("project"), "pr_urls": pr_urls, "ac": acceptance_criteria(n.get("description"))})
+    return tickets, None
+
+
+def proc_env(pids):
+    """{pid: {var: value}} of the Rex variables below, read from running processes' environment."""
+    want = ("REX_BLOCK", "REX_MAIN_RUN", "REX_MAIN_BLOCK", "REX_TOP_MAIN_BLOCK", "REX_MAIN_ROLE", "REX_ORCH_BLOCK",
+            "REX_ORCH_SESSION")
+    out = {}
+    if sys.platform.startswith("linux"):
+        for pid in pids:
+            try:
+                env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            kv = dict(e.decode(errors="replace").split("=", 1) for e in env if b"=" in e)
+            out[pid] = {k: kv.get(k) for k in want}
+        return out
+    if not pids:
+        return out
+    for line in sh("ps", "eww", "-o", "pid=,command=", "-p", ",".join(map(str, pids))).splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].isdigit():
+            out[int(parts[0])] = {k: (m.group(1) if (m := re.search(rf"\b{k}=(\S+)", parts[1])) else None) for k in want}
+    return out
+
+
+def live_claude():
+    """{claude_session_id: {pid, cwd, started, block, main_run, main_block, role, orch_block, orch_session}}
+    for every running Claude Code session."""
+    found = {}
+    for f in CLAUDE_PIDS.glob("*.json"):
+        try:
+            d = json.loads(f.read_text())
+            pid = int(d["pid"])
+            os.kill(pid, 0)
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            continue
+        if d.get("sessionId"):
+            found[d["sessionId"]] = {"pid": pid, "cwd": d.get("cwd"), "started": parse_ts(d.get("startedAt")),
+                                     "status": d.get("status"), "status_at": d.get("statusUpdatedAt")}
+    env = proc_env([v["pid"] for v in found.values()])
+    for v in found.values():
+        e = env.get(v["pid"]) or {}
+        v["block"], v["main_run"] = e.get("REX_BLOCK"), e.get("REX_MAIN_RUN")
+        v["main_block"] = e.get("REX_MAIN_BLOCK") or e.get("REX_TOP_MAIN_BLOCK")
+        v["role"], v["orch_block"], v["orch_session"] = e.get("REX_MAIN_ROLE"), e.get("REX_ORCH_BLOCK"), e.get("REX_ORCH_SESSION")
+    return found
+
+
+def transcripts(sid, cwd):
+    slug = re.sub(r"[^A-Za-z0-9]", "-", cwd or "")
+    main = PROJECTS / slug / f"{sid}.jsonl"
+    if not main.exists():
+        main = next(PROJECTS.glob(f"*/{sid}.jsonl"), None)
+    if not main:
+        return []
+    return [main, *sorted((main.parent / sid / "subagents").glob("*.jsonl"))]
+
+
+SCAN_CACHE = CACHE / "scan.json"
+_scan_cache = None
+
+
+def scan_cache():
+    global _scan_cache
+    if _scan_cache is None:
+        try:
+            _scan_cache = json.loads(SCAN_CACHE.read_text())
+        except (OSError, ValueError):
+            _scan_cache = {}
+    return _scan_cache
+
+
+def save_scan_cache(paths_in_use):
+    cache = scan_cache()
+    keep = {k: v for k, v in cache.items() if k in paths_in_use}
+    CACHE.mkdir(parents=True, exist_ok=True)
+    tmp = SCAN_CACHE.with_name(f".scan.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(keep))
+    os.replace(tmp, SCAN_CACHE)
+
+
+def usage_of(sid, cwd, used):
+    """(cost_usd, first_ts, last_ts, skills) across the session's transcript and its subagents.
+
+    Costs come from ai_stats (its price table and cache-write rules); each file's total is cached by
+    mtime and size, so a refresh only rescans transcripts that grew."""
+    if ai_stats is None:
+        return 0.0, None, None, set()
+    cache = scan_cache()
+    cost, first, last, skills = 0.0, None, None, set()
+    for p in transcripts(sid, cwd):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        sig, key = [st.st_mtime_ns, st.st_size], str(p)
+        used.add(key)
+        hit = cache.get(key)
+        if not hit or hit["sig"] != sig:
+            try:
+                usage, _lines, sk, *_ = ai_stats.scan_file(p)
+            except Exception:
+                continue
+            uniq = {u.key: u for u in usage}.values()
+            hit = {"sig": sig, "cost": sum(u.cost for u in uniq), "first": min((u.ts for u in uniq), default=None),
+                   "last": max((u.ts for u in uniq), default=None), "skills": sorted({s.name for s in sk})}
+            cache[key] = hit
+        cost += hit["cost"]
+        if hit["first"] is not None:
+            first = hit["first"] if first is None else min(first, hit["first"])
+            last = hit["last"] if last is None else max(last, hit["last"])
+        skills |= set(hit["skills"])
+    return cost, first, last, skills
+
+
+def git_head_time(cwd):
+    out = sh("git", "-C", cwd, "log", "-1", "--format=%ct").strip()
+    return float(out) if out.isdigit() else None
+
+
+def nest_factory_stage(s):
+    """Stage of a nest-factory run, read from the files it leaves in the worktree (never from the pane)."""
+    if not any("nest-factory" in k or "sequester-review" in k for k in s.skills) or not s.cwd:
+        return None
+    cwd = Path(s.cwd)
+    events = []
+
+    def mtime(p):
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return None
+
+    if (t := mtime(cwd / ".context" / "brief.md")) is not None:
+        events.append((t, "AC agreed"))
+        head = git_head_time(s.cwd)
+        if head and head > t:
+            events.append((head, "building"))
+    verdict = None
+    logs = sorted(cwd.glob("tmp/review/*/log.md"), key=lambda p: mtime(p) or 0)
+    if logs:
+        text = logs[-1].read_text(errors="replace")
+        rounds = [m for m in re.finditer(r"^## Round (\d+)(.*)$", text, re.M)
+                  if not s.branch or s.branch in m.group(2)]
+        if rounds:
+            last = rounds[-1]
+            v = re.search(r"^\*\*Verdict:\*\*\s*([^—\n]+)", text[last.end():], re.M)
+            verdict = f"R{last.group(1)} {v.group(1).strip() if v else 'running'}"
+            events.append((mtime(logs[-1]), f"review {verdict}"))
+    runbook = cwd / ".context" / "runbook"
+    if runbook.is_dir():
+        times = [t for p in runbook.iterdir() if (t := mtime(p))]
+        if times:
+            events.append((max(times), "runbook"))
+    if (t := mtime(cwd / ".context" / "pr-body.md")) is not None:
+        events.append((t, "PR open" if s.prs else "PR body"))
+    if not events:
+        return "factory"
+    stage = max(events)[1]
+    if verdict and not stage.startswith("review"):
+        stage += f" · {verdict}"
+    return stage
+
+
+STAGE_ADAPTERS = [nest_factory_stage]
+
+
+def short_stage(stage):
+    """Stage text for the narrow Stage column: "review R13 not ready" → "R13 ✗", "PR open · R27 ready" → "PR · R27 ✓"."""
+    for long, short in (("not ready", "✗"), ("ready", "✓"), ("running", "◌"), ("PR open", "PR"),
+                        ("building", "build"), ("AC agreed", "AC ✓")):
+        stage = stage.replace(long, short)
+    return stage.removeprefix("review ")
+
+
+def stage_of(s):
+    for adapter in STAGE_ADAPTERS:
+        try:
+            if stage := adapter(s):
+                return stage
+        except Exception:
+            continue
+    return ""
+
+
+@dataclass
+class Sess:
+    sid: str
+    cwd: str = ""
+    branch: str = ""
+    label: str = ""
+    rex_session: str = ""
+    rex_window: str = ""
+    rex_block: str = ""
+    orch: str = ""
+    tickets: list = field(default_factory=list)
+    live: bool = False
+    started: float | None = None
+    ended: float | None = None
+    last_state: str = ""
+    cost: float = 0.0
+    skills: set = field(default_factory=set)
+    prs: list = field(default_factory=list)
+    stage: str = ""
+    role: str = ""
+    orch_block: str = ""
+    orch_session: str = ""
+    run_path: str = ""
+
+
+@dataclass
+class Tab:
+    session_id: str
+    session_label: str
+    window_id: str
+    label: str
+    blocks: list
+    claude: list = field(default_factory=list)
+    tickets: list = field(default_factory=list)
+    orch: str = ""
+    own_tickets: list = field(default_factory=list)
+    role: str = ""
+    run: str = ""
+    owned: bool = False
+    run_path: str = ""
+
+
+def read_lines(path):
+    try:
+        return path.read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def load_claims():
+    claims = []
+    for line in read_lines(HOME / "claims.md"):
+        if line.startswith("- ") and " · " in line:
+            subject, owner = line[2:].rsplit(" · ", 1)
+            if m := re.match(r"[\w.-]+", owner.strip()):
+                claims.append((subject, m.group(0).rstrip(".")))
+    return claims
+
+
+def run_status(slug):
+    lines = [l.strip() for l in read_lines(HOME / "runs" / slug / "status.md") if l.strip()]
+    return lines[0] if lines else ""
+
+
+def gather(tickets):
+    keys = {t["id"].split("-")[0] for t in tickets}
+    claims = load_claims()
+    inbox = [l for l in read_lines(HOME / "inbox.md") if l.startswith("- [ ]")]
+
+    sessions = (rex_json("session", "ls") or {}).get("sessions") or []
+    with ThreadPoolExecutor(8) as pool:
+        listings = list(pool.map(lambda s: rex_json("window", "ls", "-s", s["session_id"]) or {}, sessions))
+    tabs, block_tab = [], {}
+    for s, listing in zip(sessions, listings):
+        if not listing.get("windows"):
+            tabs.append(Tab(s["session_id"], s.get("label") or "", "", "", []))
+        for w in listing.get("windows") or []:
+            blocks = [b for layer in w.get("layers") or [] for b in layer.get("blocks") or []]
+            tab = Tab(s["session_id"], s.get("label") or "", w["window_id"], w.get("label") or "", blocks)
+            tabs.append(tab)
+            for b in blocks:
+                block_tab[b["block_id"]] = tab
+
+    live = live_claude()
+    registry = {}
+    for f in REGISTRY.glob("*.json"):
+        try:
+            d = json.loads(f.read_text())
+            registry[d.get("claude_session_id") or f.stem] = d
+        except (OSError, json.JSONDecodeError):
+            continue
+
+    branches = {}
+
+    def branch_of(cwd):
+        if cwd and cwd not in branches:
+            branches[cwd] = sh("git", "-C", cwd, "branch", "--show-current").strip()
+        return branches.get(cwd, "")
+
+    def claims_orch(*needles):
+        for subject, slug in claims:
+            low = subject.lower()
+            if any(n and n.lower() in low for n in needles):
+                return slug
+        return ""
+
+    out_sessions = []
+    for sid, info in live.items():
+        reg = registry.get(sid, {})
+        tab = block_tab.get(info.get("block") or "")
+        cwd = info.get("cwd") or reg.get("cwd") or ""
+        s = Sess(sid, cwd=cwd, branch=reg.get("branch") or branch_of(cwd), live=True,
+                 started=info.get("started") or parse_ts(reg.get("started_at")),
+                 rex_block=info.get("block") or "", last_state=reg.get("last_state") or "",
+                 role=info.get("role") or "", orch_block=info.get("orch_block") or "",
+                 orch_session=info.get("orch_session") or "", run_path=info.get("main_run") or "")
+        if tab:
+            s.rex_session, s.rex_window, s.label = tab.session_id, tab.window_id, tab.label
+            tab.claude.append(s)
+            s.orch = ((Path(info["main_run"]).name.rstrip(".") if info.get("main_run") else "")
+                      or claims_orch(tab.session_id[-6:], short_label(tab.session_label) + " ("))
+            s.tickets = tickets_in(" ".join([tab.label, tab.session_label, s.branch, cwd]), keys)
+            write_registry(sid, {"claude_session_id": sid, "cwd": cwd or None, "branch": s.branch or None,
+                                 "rex_session": tab.session_id, "rex_window": tab.window_id, "rex_block": s.rex_block,
+                                 "label": tab.label or None, "ticket": (s.tickets or [None])[0], "orch": s.orch or None,
+                                 "started_at": datetime.fromtimestamp(s.started, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                                 if s.started else None})
+        out_sessions.append(s)
+
+    live_blocks = set(block_tab)
+    cutoff = time.time() - CLOSED_DAYS * 86400
+    for sid, reg in registry.items():
+        if sid in live:
+            continue
+        if reg.get("dismissed") or (not reg.get("closed_at") and reg.get("rex_block") in live_blocks):
+            continue
+        ended = parse_ts(reg.get("closed_at"))
+        started = parse_ts(reg.get("started_at"))
+        if (ended or started or 0) < cutoff:
+            continue
+        text = " ".join(str(reg.get(k) or "") for k in ("ticket", "label", "branch", "cwd"))
+        out_sessions.append(Sess(sid, cwd=reg.get("cwd") or "", branch=reg.get("branch") or "",
+                                 label=reg.get("label") or "", rex_session=reg.get("rex_session") or "",
+                                 orch=reg.get("orch") or "", tickets=tickets_in(text, keys), started=started,
+                                 ended=ended, last_state=reg.get("last_state") or ""))
+
+    ticket_by_id = {t["id"]: t for t in tickets}
+    for tab in tabs:
+        texts = [tab.label, tab.session_label, *(b.get("label") or "" for b in tab.blocks)]
+        texts += [f"{s.branch} {s.cwd}" for s in tab.claude]
+        tab.tickets = tickets_in(" ".join(texts), keys)
+        own = [tab.label, *(f"{s.branch} {s.cwd}" for s in tab.claude)]
+        own += [f"{r.get('branch') or ''} {r.get('cwd') or ''} {r.get('ticket') or ''}"
+                for r in registry.values() if tab.window_id and r.get("rex_window") == tab.window_id]
+        tab.own_tickets = tickets_in(" ".join(own), keys)
+        if not tab.own_tickets:
+            # Only as a fallback: a claims line may cover several tabs at once.
+            ids = [x[-6:] for x in (tab.window_id, *(b["block_id"] for b in tab.blocks)) if x]
+            tab.own_tickets = tickets_in(" ".join(subject for subject, _ in claims
+                                                  if any(re.search(rf"\b{i}\b", subject) for i in ids)), keys)
+        runner = next((c for c in tab.claude if c.role), None)
+        tab.role = runner.role if runner else ""
+        tab.run = runner.orch if runner else ""
+        tab.run_path = runner.run_path if runner else ""
+        tab.orch = tab.run or next((c.orch for c in tab.claude if c.orch), "") \
+            or claims_orch(tab.session_id[-6:], short_label(tab.session_label) + " (")
+        tab.owned = bool(tab.run) or bool(claims_orch(
+            tab.session_id[-6:], short_label(tab.session_label) + " (", *tab.own_tickets,
+            *(c.sid[:8] for c in tab.claude)))
+
+    used = set()
+    for s in out_sessions:
+        s.cost, first, last, s.skills = usage_of(s.sid, s.cwd, used)
+        s.started = s.started or first
+        if not s.live:
+            s.ended = s.ended or last
+        s.prs = [p for tid in s.tickets for p in (ticket_by_id.get(tid) or {}).get("prs", [])]
+        s.stage = stage_of(s)
+
+    save_scan_cache(used)
+    pr_details, pr_error = fetch_prs([u for t in tickets for u in (t.get("pr_urls") or {}).values()])
+
+    def pick_pr(t):
+        """The ticket's PR worth showing: open before draft before merged/closed, newest first."""
+        cands = [(num, pr_details.get(url)) for num, url in (t.get("pr_urls") or {}).items()]
+        rank = {"open": 0, "draft": 1, "merged": 2, "closed": 3}
+        cands.sort(key=lambda c: (rank.get((c[1] or {}).get("state"), 1), -int(c[0])))
+        return cands[0] if cands else None
+
+    rows = []
+    for t in tickets:
+        tid = t["id"]
+        specific = [tab for tab in tabs if tid in tickets_in(" ".join(
+            [tab.label, *(f"{s.branch} {s.cwd}" for s in tab.claude)]), keys)]
+        broad = [tab for tab in tabs if tid in tab.tickets and tab not in specific]
+        matched = specific + sorted(broad, key=lambda tb: not tb.claude)
+        closed = sorted((s for s in out_sessions if not s.live and tid in s.tickets),
+                        key=lambda s: -(s.ended or s.started or 0))
+        sess = [s for tab in matched for s in tab.claude]
+        prs = t["prs"] or [(m, "") for tab in matched for m in PR_RE.findall(tab.session_label + " " + tab.label)][:1]
+        if not prs:
+            prs = [(m, "") for subject, _ in claims if tid.lower() in subject.lower() for m in PR_RE.findall(subject)][:1]
+        orch = claims_orch(tid) or next((tab.orch for tab in matched if tab.orch), "") \
+            or next((s.orch for s in closed if s.orch), "")
+        needles = [tid.lower(), *(f"#{p}" for p, _ in prs)]
+        rows.append({
+            "ticket": t, "tabs": matched, "closed": closed, "prs": prs, "orch": orch, "pr": pick_pr(t),
+            "run": run_status(orch) if orch else "",
+            "inbox": sum(any(n in l.lower() for n in needles) for l in inbox),
+            "stage": next((s.stage for s in sess if s.stage), "") or next((s.stage for s in closed if s.stage), ""),
+            "age": max((time.time() - s.started for s in sess if s.started), default=None),
+            "cost": sum(s.cost for s in sess),
+        })
+    order = {"started": 0, "unstarted": 1, "triage": 2, "backlog": 3}
+    rows.sort(key=lambda r: (not r["tabs"], not r["closed"], order.get(r["ticket"]["type"], 9),
+                             r["ticket"].get("position", 0), r["ticket"]["id"]))
+    mains = [v["main_block"] for v in live.values() if v.get("main_block")]
+    main_block = os.environ.get("REX_MAIN_BLOCK") or os.environ.get("REX_TOP_MAIN_BLOCK") \
+        or (max(set(mains), key=mains.count) if mains else None)
+    pr_by_ticket = {r["ticket"]["id"]: (r["pr"] or (None, None))[1] for r in rows}
+    return {"main_block": main_block, "pr_by_ticket": pr_by_ticket, "pr_error": pr_error, "claims": claims,
+            "live": live, "block_tab": block_tab,
+            "tickets": rows, "tabs": tabs, "closed": [s for s in out_sessions if not s.live],
+            "ticket_by_id": ticket_by_id, "inbox": len(inbox), "inbox_lines": inbox, "keys": keys}
+
+
+CONFIG = HOME / "config.json"
+PRIORITY = "▲ Priority"
+NO_TICKET = "No ticket"
+ALIASES = dict(x.split("=", 1) for x in os.environ.get(
+    "REXINBOX_ALIASES", "open-sessions=open,esc-migration=esc,3d-blender=blender,claude-audits=audits,"
+    "backup-exclusions=backup,resume-in-progress=resume,claude-refresh=refresh").split(",") if "=" in x)
+NAME_MAX = 32
+STOPWORDS = set("""a an the of on in as to for and or with by from at is be it its this that into via per not all
+can should when how what which we our your show add new let make use set get fix bug remove change update create
+""".split())
+
+
+def load_config():
+    try:
+        cfg = json.loads(CONFIG.read_text())
+    except (OSError, ValueError):
+        cfg = {}
+    return {"priority": list(cfg.get("priority") or []), "projects": list(cfg.get("projects") or []),
+            **{k: v for k, v in cfg.items() if k not in ("priority", "projects")}}
+
+
+def save_config(cfg):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG.with_name(f".config.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n")
+    os.replace(tmp, CONFIG)
+
+
+FIXED_ROLES = {"orchestrator", "session-main"}
+
+
+def run_orchestrator(tab):
+    """An orchestrator of a ~/.rex-main/runs/<slug> run; per-session orchestrators run elsewhere."""
+    return tab.role == "orchestrator" and Path(tab.run_path or "/").parent == HOME / "runs"
+
+
+def excluded(tab, patterns):
+    names = {tab.label, tab.session_label, short_label(tab.session_label)}
+    return any(p in names or tab.window_id.endswith(p) or tab.session_id.endswith(p) for p in patterns)
+
+
+def cap(name):
+    return name if len(name) <= NAME_MAX else name[: NAME_MAX - 1].rstrip() + "…"
+
+
+def short_title(title, titles=()):
+    """2 words that tell this ticket apart: stopwords and words found in 3+ of the other titles are skipped."""
+    words = lambda t: list(dict.fromkeys(w.lower().strip(".,:;'\"") for w in re.findall(r"[\w%#+.'-]+", t)))
+    common = {}
+    for t in titles:
+        for w in set(words(t)):
+            common[w] = common.get(w, 0) + 1
+    ws = [w for w in words(title) if w and w not in STOPWORDS and len(w) > 1]
+    rare = [w for w in ws if common.get(w, 0) < 3]
+    return " ".join((rare + [w for w in ws if w not in rare])[:2])
+
+
+def desired_name(tab, ticket_by_id, titles=()):
+    """The tab's label under the naming scheme, or None to leave it as it is."""
+    if tab.role in FIXED_ROLES:
+        return cap(f"◆ {ALIASES.get(tab.run, tab.run)}") if run_orchestrator(tab) and tab.run else None
+    if len(tab.own_tickets) == 1:
+        tid = tab.own_tickets[0]
+        if tab.label.upper().startswith(tid + " "):
+            return None
+        t = ticket_by_id.get(tid)
+        return cap(f"{tid} {short_title(t['title'], titles)}".strip()) if t else None
+    if tab.own_tickets or not (tab.claude or tab.role):
+        return None
+    if tab.label.startswith("⌀ "):
+        return None
+    task = tab.label.split(":", 1)[1] if tab.run and ":" in tab.label else tab.label
+    if not task or GENERIC_LABEL.match(task):
+        return None
+    return cap(f"⌀ {task.replace('-', ' ')}")
+
+
+def closed_name(c, ticket_by_id, claims=(), titles=()):
+    """A closed session's name under the same scheme as live tabs, when its stored label is generic."""
+    if c.label and not GENERIC_LABEL.match(c.label) and not c.label.startswith("orch:"):
+        return c.label
+    if len(c.tickets) == 1:
+        t = ticket_by_id.get(c.tickets[0])
+        return cap(f"{c.tickets[0]} {short_title(t['title'], titles)}" if t else c.tickets[0])
+    if c.label.startswith("orch:"):
+        return cap(f"◆ {ALIASES.get(c.label[5:], c.label[5:])}")
+    suffix = (c.rex_session or "")[-6:]
+    named = next((subj.split(" (")[0] for subj, _ in claims if suffix and f"({suffix}" in subj), "")
+    branch = c.branch.split("/")[-1] if c.branch and not re.match(r"(main|master|release/|stg$)", c.branch) else ""
+    task = named or branch or (Path(c.cwd).name if c.cwd else "") or c.sid[:8]
+    return cap(f"⌀ {task.replace('-', ' ')}")
+
+
+def main_window(tabs, main_block):
+    return next((t.window_id for t in tabs if main_block and any(b.get("block_id") == main_block for b in t.blocks)), None)
+
+
+def plan_rename(tabs, ticket_by_id, main_block=None, exclude=(), pr_by_ticket=None):
+    """[(session_id, window_id, old, new)] for owned tabs whose label differs from the scheme. Main's window,
+    tabs no run or claims.md line owns (Jordan's own) and excluded tabs keep their names."""
+    main_win = main_window(tabs, main_block)
+    titles = [t["title"] for t in ticket_by_id.values()]
+    out = []
+    for tab in tabs:
+        if not tab.window_id or tab.window_id == main_win or not tab.owned or excluded(tab, exclude):
+            continue
+        new = desired_name(tab, ticket_by_id, titles)
+        if tab.session_label == "In Review" and len(tab.own_tickets) == 1 and pr_by_ticket is not None:
+            new = with_suffix(new or tab.label, pr_suffix(pr_by_ticket.get(tab.own_tickets[0])))
+        if new and new != tab.label:
+            out.append((tab.session_id, tab.window_id, tab.label, new))
+    return out
+
+
+def place_target(tab, ticket_by_id, cfg):
+    """The session a tab belongs in: ▲ Priority, then a pinned ▣ project, then its Linear status, then
+    No ticket. None leaves it where it is (a tab with several tickets, or a ticket not in your list)."""
+    if len(tab.own_tickets) > 1:
+        return None
+    tid = tab.own_tickets[0] if tab.own_tickets else None
+    t = ticket_by_id.get(tid) if tid else None
+    if tid and not t:
+        return None
+    marks = set(cfg.get("priority") or [])
+    if (tid and tid in marks) or tab.window_id in marks or any(c.sid in marks for c in tab.claude):
+        return PRIORITY
+    if t:
+        project = t.get("project") or {}
+        if project.get("id") in (cfg.get("projects") or []):
+            return f"▣ {project.get('name')}"
+        if t["type"] in UNSORTED_TYPES:
+            return None
+        return t["state"]
+    return NO_TICKET if (tab.claude or tab.role) else None
+
+
+def plan_place(tabs, ticket_by_id, cfg, main_block=None, exclude=(), states=(), only=None):
+    """Moves putting each tab in its place_target session, priority first, then projects, statuses in
+    `states` order, then No ticket. Orchestrator tabs, main's window and excluded tabs never move.
+    `only` limits the plan to those window ids. Returns (moves, skips)."""
+    main_win = main_window(tabs, main_block)
+    main_session = next((t.session_id for t in tabs if t.window_id == main_win), None)
+    sessions = {}
+    for t in tabs:
+        sessions.setdefault(t.session_label, t.session_id)
+    moves, skips = [], []
+    for tab in tabs:
+        if not tab.window_id or (only is not None and tab.window_id not in only):
+            continue
+        name = tab.label or tab.window_id[-6:]
+        if tab.window_id == main_win or tab.role in FIXED_ROLES:
+            continue
+        if excluded(tab, exclude):
+            skips.append(f"skip {name}: REXINBOX_SORT_EXCLUDE")
+            continue
+        target = place_target(tab, ticket_by_id, cfg)
+        if target is None:
+            if len(tab.own_tickets) > 1:
+                skips.append(f"skip {name}: several tickets")
+            elif tab.own_tickets:
+                t = ticket_by_id.get(tab.own_tickets[0])
+                skips.append(f"skip {name}: {tab.own_tickets[0]} " + (f"is {t['state']}" if t else "isn't in your Linear list"))
+            continue
+        if tab.session_label == target:
+            continue
+        workers = [(c.rex_block, c.orch_block, c.orch_session) for c in tab.claude if c.role == "worker"]
+        moves.append({"window": tab.window_id, "label": name, "ticket": (tab.own_tickets or [None])[0],
+                      "target": target, "from": tab.session_id, "from_label": tab.session_label,
+                      "to": sessions.get(target), "claude": [c.sid for c in tab.claude], "workers": workers})
+    order = {name: i for i, name in enumerate(states)}
+
+    def rank(m):
+        t = m["target"]
+        if t == PRIORITY:
+            return (0, 0)
+        if t.startswith("▣ "):
+            return (1, 0)
+        if t == NO_TICKET:
+            return (3, 0)
+        return (2, order.get(t, len(order)))
+
+    moves.sort(key=rank)
+    windows_in, leaving = {}, {}
+    for t in tabs:
+        if t.window_id:
+            windows_in.setdefault(t.session_id, set()).add(t.window_id)
+    for m in moves:
+        leaving.setdefault(m["from"], set()).add(m["window"])
+    for m in moves:
+        m["kill_from"] = m["from"] != main_session and leaving[m["from"]] >= windows_in.get(m["from"], set())
+    return moves, skips
+
+
+def idle_shell(session_id, block_id):
+    try:
+        p = json.loads(sh("rex", "do", "-s", session_id, "-b", block_id, "com.superlogical.terminal.process", "--json") or "{}")
+    except json.JSONDecodeError:
+        return False
+    # The foreground process being a shell means it sits at its prompt. Don't compare it with `child`:
+    # `rex new` starts the shell under login(1), and argv0 may be a path like /bin/zsh or -zsh.
+    fg = p.get("foreground") or {}
+    names = {fg.get("name") or "", Path((fg.get("argv0") or "").lstrip("-")).name}
+    return bool(names & SHELLS)
+
+
+def set_registry(sid, **fields):
+    """Overwrite `fields` in sessions/<sid>.json (atomic); for facts that changed, like the Rex session."""
+    path = REGISTRY / f"{sid}.json"
+    try:
+        cur = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return
+    cur.update(fields)
+    tmp = path.with_name(f".{sid}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(cur, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def send_line(session_id, block_id, text):
+    sh("rex", "send", "-s", session_id, "-b", block_id, text)
+    sh("rex", "send-key", "-s", session_id, "-b", block_id, "enter")
+
+
+def apply_rename(renames, dry_run=False):
+    out = []
+    for session_id, window_id, old, new in renames:
+        out.append(f"rename {old or window_id[-6:]} → {new}")
+        if not dry_run:
+            sh("rex", "window", "rename", "-s", session_id, window_id, new)
+    return out
+
+
+def keep_priority_first(session_id, dry_run=False):
+    order = [x["session_id"] for x in (rex_json("session", "ls") or {}).get("sessions") or []]
+    if session_id in order and order.index(session_id) == 0:
+        return []
+    if not dry_run:
+        sh("rex", "session", "move", session_id, "--index", "1")
+    return [f"move session \"{PRIORITY}\" to the top"]
+
+
+def apply_place(moves, dry_run=False, block_session=None):
+    """Run (or with dry_run, describe) the planned moves; one line per action. Moved run workers and their
+    orchestrators are told the worker's new session, since `rex send -b` across sessions needs `-s`."""
+    out, created = [], {}
+    block_session = block_session or {}
+    last_from = {m["from"]: m for m in moves}
+    for m in moves:
+        to = m["to"] or created.get(m["target"])
+        if not to:
+            out.append(f"create session \"{m['target']}\"")
+            if dry_run:
+                to = created[m["target"]] = f"<new {m['target']}>"
+            else:
+                info = rex_json("new", m["target"]) or {}
+                to = info.get("session_id") or next(
+                    (x["session_id"] for x in (rex_json("session", "ls") or {}).get("sessions") or []
+                     if x.get("label") == m["target"]), None)
+                if not to:
+                    out.append(f"  failed to create \"{m['target']}\"; {m['label']} stays")
+                    continue
+                created[m["target"]] = to
+                m["placeholder"] = [w["window_id"] for w in (rex_json("window", "ls", "-s", to) or {}).get("windows") or []]
+        if m["target"] == PRIORITY and (m["to"] is None or to == m["to"]) and not m.get("_ordered"):
+            out += keep_priority_first(to, dry_run)
+            for x in moves:
+                if x["target"] == PRIORITY:
+                    x["_ordered"] = True
+        out.append(f"move {m['label']} → \"{m['target']}\"")
+        if dry_run:
+            for block, _, _ in m["workers"]:
+                out.append(f"  tell worker {block[-6:]} and its orchestrator the new session")
+            if m["kill_from"] and last_from[m["from"]] is m:
+                out.append(f"kill empty session \"{m['from_label']}\"")
+            continue
+        r = subprocess.run(["rex", "window", "move", m["window"], "-s", m["from"], "--to", to],
+                           capture_output=True, text=True, timeout=15)
+        if r.returncode:
+            out.append(f"  failed: {(r.stderr or r.stdout).strip()}")
+            continue
+        for sid in m["claude"]:
+            set_registry(sid, rex_session=to)
+        for block, orch_block, orch_session in m["workers"]:
+            orch_session = block_session.get(orch_block) or orch_session
+            send_line(to, block, f"rexinbox moved your tab to session {m['target']} ({to}). Ping your orchestrator with: "
+                                 f"rex send -s {orch_session} -b $REX_ORCH_BLOCK … then "
+                                 f"rex send-key -s {orch_session} -b $REX_ORCH_BLOCK enter")
+            if orch_block and orch_session:
+                send_line(orch_session, orch_block, f"rexinbox moved worker {m['label']} (block {block}) to session "
+                                                    f"{m['target']} ({to}); use -s {to}")
+        for wid in m.pop("placeholder", []) or []:
+            win = next((w for w in (rex_json("window", "ls", "-s", to) or {}).get("windows") or []
+                        if w["window_id"] == wid), None)
+            blocks = [b for layer in (win or {}).get("layers") or [] for b in layer.get("blocks") or []]
+            if len(blocks) == 1 and idle_shell(to, blocks[0]["block_id"]):
+                sh("rex", "window", "close", "-s", to, wid)
+                out.append(f"close placeholder shell in \"{m['target']}\"")
+        if m["kill_from"] and (rex_json("window", "ls", "-s", m["from"]) or {}).get("windows") == []:
+            sh("rex", "session", "kill", m["from"])
+            out.append(f"kill empty session \"{m['from_label']}\"")
+    return out
+
+
+def current(force_linear=False):
+    tickets, _ = cached_linear(force_linear)
+    d = gather(tickets)
+    d["block_session"] = {b["block_id"]: t.session_id for t in d["tabs"] for b in t.blocks}
+    return d
+
+
+def sort_tabs(dry_run=False, rename=True, place=True):
+    """Rename to the scheme, then place every tab; the TUI runs this on each refresh when auto-sort is on."""
+    d = current()
+    if not d["main_block"]:
+        return ["no main thread found (REX_MAIN_BLOCK unset, no orchestrator carries it): not sorting"]
+    out = []
+    if rename:
+        out += apply_rename(plan_rename(d["tabs"], d["ticket_by_id"], d["main_block"], SORT_EXCLUDE,
+                                        d["pr_by_ticket"]), dry_run)
+    if place:
+        moves, skips = plan_place(d["tabs"], d["ticket_by_id"], load_config(), d["main_block"], SORT_EXCLUDE, SORT_STATES)
+        out += apply_place(moves, dry_run, d["block_session"]) + skips
+    return out
+
+
+def resolve_tab(d, target):
+    """The tab `target` names: `here` (REX_BLOCK's tab), a window id or suffix, or a ticket id."""
+    if target == "here":
+        block = os.environ.get("REX_BLOCK")
+        return next((t for t in d["tabs"] if any(b.get("block_id") == block for b in t.blocks)), None), None
+    tab = next((t for t in d["tabs"] if t.window_id and (t.window_id == target or t.window_id.endswith(target))), None)
+    if tab:
+        return tab, None
+    tid = target.upper()
+    return next((t for t in d["tabs"] if t.own_tickets == [tid]), None), tid
+
+
+def priority(action, target=None, dry_run=False):
+    """`priority add|rm <TICKET|window id|here>` marks or unmarks, then places that tab at once; `ls` lists."""
+    cfg = load_config()
+    if action == "ls":
+        return cfg["priority"] or ["no priority marks"]
+    d = current()
+    tab, tid = resolve_tab(d, target)
+    keys = [tid] if tid else []
+    if tab:
+        keys += tab.own_tickets[:1] if len(tab.own_tickets) == 1 else [c.sid for c in tab.claude] or [tab.window_id]
+    keys = list(dict.fromkeys(keys))
+    if not keys:
+        return [f"nothing matches {target}"]
+    if action == "toggle":
+        action = "rm" if any(k in cfg["priority"] for k in keys) else "add"
+    if action == "add":
+        cfg["priority"] += [k for k in keys if k not in cfg["priority"]]
+    else:
+        drop = set(keys) | ({tab.window_id, *tab.own_tickets, *(c.sid for c in tab.claude)} if tab else set())
+        cfg["priority"] = [k for k in cfg["priority"] if k not in drop]
+    if not dry_run:
+        save_config(cfg)
+    verb = "marked" if action == "add" else "unmarked"
+    if not tab:
+        return [f"{verb} {', '.join(keys)} (no live tab to move)"]
+    if tab.window_id == main_window(d["tabs"], d["main_block"]) or tab.role in FIXED_ROLES:
+        return [f"{verb} {', '.join(keys)}; {tab.label} stays (main, orchestrator and session-lead tabs never move)"]
+    moves, _ = plan_place(d["tabs"], d["ticket_by_id"], cfg, d["main_block"], SORT_EXCLUDE, SORT_STATES,
+                          only={tab.window_id})
+    if not moves:
+        return [f"{verb} {', '.join(keys)}; {tab.label} is already in place"]
+    lines = apply_place(moves, dry_run, d["block_session"])
+    return [f"{verb} {', '.join(keys)}: " + next((l for l in lines if l.startswith("move ") and "→" in l), lines[-1])]
+
+
+def pin_project(ticket_id):
+    """Toggle the pin on a ticket's Linear project (key P); pinned projects get a ▣ session."""
+    tickets, _ = cached_linear()
+    t = next((x for x in tickets if x["id"] == ticket_id.upper()), None)
+    project = (t or {}).get("project")
+    if not project:
+        return f"{ticket_id} has no Linear project"
+    cfg = load_config()
+    if project["id"] in cfg["projects"]:
+        cfg["projects"].remove(project["id"])
+        msg = f"unpinned ▣ {project['name']}"
+    else:
+        cfg["projects"].append(project["id"])
+        msg = f"pinned ▣ {project['name']}"
+    save_config(cfg)
+    return msg
+
+
+def focus(session_id, window_id):
+    """Show that tab in the Rex app (switching session), not just make it active in its session."""
+    clients = (rex_json("client", "ls") or {}).get("clients") or []
+    apps = [c for c in clients if (c.get("info") or {}).get("kind") == "app"
+            and c.get("connection_state", "connected") == "connected"]
+    app = next((c for c in apps if session_id in (c.get("session_ids") or [])), apps[0] if apps else None)
+    if window_id:
+        sh("rex", "focus", "-s", session_id, window_id)
+    if not app:
+        return "no Rex app connected; the tab is active in its session"
+    try:
+        r = subprocess.run(["rex", "-C", app["client_id"], "do", "session.select", f"session_id={session_id}",
+                            *([f"window_id={window_id}"] if window_id else [])],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"rex: {e}"
+    if r.returncode:
+        return (r.stderr or r.stdout).strip().removeprefix("Error: ") or f"rex exited {r.returncode}"
+    return None
+
+
+def session_slug(label):
+    return re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "session"
+
+
+def session_pair(tabs, session_id):
+    """(main-thread tab, ◆ orchestrator tab) of a status session, either None when missing."""
+    in_session = [t for t in tabs if t.session_id == session_id]
+    lead = next((t for t in in_session if t.role == "session-main" or t.label == "main-thread"), None)
+    orch = next((t for t in in_session if t.role == "orchestrator" or t.label == "◆ orchestrator"), None)
+    return lead, orch
+
+
+def write_pair_briefs(label, session_id):
+    """Briefs for a new session's main-thread and orchestrator, copied from an existing pair with the
+    session's name, id and slug swapped in. Returns the session's ~/.rex-main/sessions/<slug> dir."""
+    slug = session_slug(label)
+    target = HOME / "sessions" / slug
+    target.mkdir(parents=True, exist_ok=True)
+    model = next((d for d in sorted((HOME / "sessions").iterdir()) if d.is_dir() and d != target
+                  and (d / "brief-orch.md").exists() and (d / "brief-main.md").exists()), None)
+    if not model:
+        return target
+    old_id = re.search(r"\((session:[\w-]+)\)", (model / "brief-orch.md").read_text())
+    old_label = re.search(r'Rex session "([^"]+)"', (model / "brief-orch.md").read_text())
+    for name in ("brief-main.md", "brief-orch.md"):
+        text = (model / name).read_text()
+        if old_id:
+            text = text.replace(old_id.group(1), session_id)
+        if old_label:
+            text = text.replace(f'"{old_label.group(1)}"', f'"{label}"')
+        text = text.replace(f"· {model.name} ·", f"· {slug} ·").replace(f'"{model.name}"', f'"{slug}"') \
+                   .replace(f"{model.name}-<n>", f"{slug}-<n>").replace(f"/sessions/{model.name}/", f"/sessions/{slug}/")
+        (target / name).write_text(text)
+    return target
+
+
+def start_pair(label, session_id, top_main_block):
+    """Open the session's main-thread and ◆ orchestrator tabs like the existing pairs; returns the orchestrator block."""
+    run = write_pair_briefs(label, session_id)
+    env = ["--env", f"REX_MAIN_RUN={run}", "--env", f"REX_SESSION_NAME={label}"]
+    if top_main_block:
+        env += ["--env", f"REX_TOP_MAIN_BLOCK={top_main_block}"]
+    sh("rex", "window", "new", "-s", session_id, "main-thread", "--focus=false", "--env", "REX_MAIN_ROLE=session-main", *env,
+       "--", "claude", f"Load the rex-main-thread skill, then read {run}/brief-main.md and follow it.")
+    out = rex_json("window", "new", "-s", session_id, "◆ orchestrator", "--focus=false", "--env", "REX_MAIN_ROLE=orchestrator",
+                   *env, "--", "claude", f"Read {run}/brief-orch.md and follow it.") or {}
+    return (out.get("block_ids") or [None])[0], run
+
+
+def launch_worker(d, target_label, name, cwd, claude_args, intro, adopt_what, dry_run=False):
+    """Open a Claude worker tab in the Rex session `target_label` (created, with a main-thread/◆ orchestrator
+    pair, when missing), as that orchestrator's worker; tell the orchestrator to adopt it; then show it.
+    `claude_args` follow `claude`; `intro(session, orch block)` is the text that tells the worker its
+    orchestrator. Returns one line per step."""
+    sessions = {t.session_label: t.session_id for t in d["tabs"]}
+    out = []
+    target = sessions.get(target_label)
+    if not target:
+        out.append(f'create session "{target_label}"')
+        if not dry_run:
+            target = (rex_json("new", target_label) or {}).get("session_id")
+            if not target:
+                return out + ["  failed to create it"]
+    _, orch = session_pair(d["tabs"], target) if target in sessions.values() else (None, None)
+    orch_block = orch.blocks[0]["block_id"] if orch and orch.blocks else None
+    run = orch.run_path if orch else str(HOME / "sessions" / session_slug(target_label))
+    if not orch:
+        out.append(f'start main-thread + ◆ orchestrator in "{target_label}"')
+        if not dry_run:
+            orch_block, run = start_pair(target_label, target, d["main_block"])
+            run = str(run)
+    out.append(f'open {name} in "{target_label}" (cwd {cwd})')
+    if dry_run:
+        return out + ["tell ◆ orchestrator to adopt it", "focus it"]
+    env = ["--env", "REX_MAIN_ROLE=worker", "--env", f"REX_MAIN_RUN={run}", "--env", f"REX_ORCH_SESSION={target}"]
+    if orch_block:
+        env += ["--env", f"REX_ORCH_BLOCK={orch_block}"]
+    quiet = ["--focus=false"] if os.environ.get("REXINBOX_NO_FOCUS") == "1" else []
+    info = rex_json("window", "new", "-s", target, name, "--cwd", cwd, "--shell", os.environ.get("SHELL", "/bin/sh"),
+                    *quiet, *env, "--", "claude", *claude_args(intro(target, orch_block))) or {}
+    wid, block = info.get("window_id"), (info.get("block_ids") or [None])[0]
+    if not wid:
+        return out + ["  rex window new failed"]
+    adopt = (f"rexinbox {adopt_what} into this session; adopt it and record it in ~/.rex-main/claims.md: "
+             f"tab \"{name}\", block {block}, cwd {cwd}.")
+    sh("rex", "send", "-s", target, "-w", "◆ orchestrator", adopt)
+    sh("rex", "send-key", "-s", target, "-w", "◆ orchestrator", "enter")
+    out.append(f"told ◆ orchestrator (block {orch_block}) to adopt it")
+    if os.environ.get("REXINBOX_NO_FOCUS") == "1":
+        return out + ["not focused (REXINBOX_NO_FOCUS=1)"]
+    err = focus(target, wid)
+    out.append(f"focused it{'' if not err else ' — but ' + err}")
+    return out
+
+
+def orchestrator_intro(verb):
+    return lambda session, block: (
+        f"rexinbox {verb} in Rex session ({session}). Your orchestrator is the ◆ orchestrator tab there (block {block}); "
+        f"send questions to it, not to main: rex send -s {session} -b {block} \"<text>\" then "
+        f"rex send-key -s {session} -b {block} enter.")
+
+
+def resume(sid, dry_run=False):
+    """Reopen a closed Claude session in the session its group belongs to (▲ Priority, ▣ project, Linear
+    status, No ticket), named by the tab scheme, as that session's orchestrator's worker; then show it."""
+    d = current()
+    c = next((x for x in d["closed"] if x.sid == sid), None) or closed_session(sid)
+    if not c.cwd or not Path(c.cwd).is_dir():
+        return [f"cwd is gone: {c.cwd or '?'}"]
+    tickets = d["ticket_by_id"]
+    probe = Tab(c.rex_session, "", "", c.label, [])
+    probe.own_tickets, probe.claude = list(c.tickets), [c]
+    target_label = place_target(probe, tickets, load_config())
+    if target_label is None:
+        # Several tickets, or one not in your list: it has no single group. Its old session, else No ticket.
+        target_label = next((t.session_label for t in d["tabs"] if t.session_id == c.rex_session), None) or NO_TICKET
+    titles = [t["title"] for t in tickets.values()]
+    name = closed_name(c, tickets, d["claims"], titles)
+    if len(c.tickets) == 1 and c.tickets[0] in tickets:
+        name = cap(f"{c.tickets[0]} {short_title(tickets[c.tickets[0]]['title'], titles)}")
+    ticket = ", ".join(c.tickets) or "none"
+    return launch_worker(d, target_label, name, c.cwd, lambda hello: ["--resume", sid, hello],
+                         orchestrator_intro("reopened you"),
+                         f"resumed a worker (ticket {ticket}, claude session {sid})", dry_run)
+
+
+GROUP_PROMPTS = (
+    ("Acceptance Testing on STG", "Load the nest-stg-acceptance skill and acceptance-test {id} ({title}) on stg: read the "
+                                  "ticket, its PR{pr} and its acceptance criteria, then test each one. Reads on stg are fine; never touch prd."),
+    ("Acceptance Testing on TST", "Load the nest-tst-acceptance skill and acceptance-test {id} ({title}) on tst: read the "
+                                  "ticket, its PR{pr} and its acceptance criteria, then test each one. Never touch prd."),
+    ("In Progress", "Pick up {id} ({title}): read the ticket and its acceptance criteria, find where the work stands, and "
+                    "carry on. Make a worktree with wt if there isn't one."),
+    ("In Review", "Check {id} ({title}){pr_in}: PR state, unresolved review comments and CI. Say what needs doing."),
+)
+DEFAULT_PROMPT = "Read {id} ({title}) and wait for instructions."
+
+
+def new_prompt(ticket, group, pr=None):
+    """The default one-line instruction for a new worker on `ticket`, picked by its group."""
+    text = next((p for g, p in GROUP_PROMPTS if g == group), DEFAULT_PROMPT)
+    return text.format(id=ticket["id"], title=ticket["title"], pr=f" (#{pr})" if pr else "", pr_in=f", PR #{pr}" if pr else "")
+
+
+def new_cwd(d, ticket_id):
+    """Where a new worker for this ticket starts: its own checkout (the ticket id in the path or branch) from
+    a known session, else REXINBOX_NEW_CWD, else the main repo the live ticket tabs work in, else home."""
+    known = [s for s in d["closed"] + [c for t in d["tabs"] for c in t.claude] if ticket_id in s.tickets and s.cwd]
+    for s in sorted(known, key=lambda s: -(s.started or 0)):
+        # Only a checkout of this ticket counts: a session that merely mentioned it may sit anywhere.
+        if Path(s.cwd).is_dir() and ticket_id.lower() in f"{s.cwd} {s.branch}".lower():
+            return s.cwd
+    if os.environ.get("REXINBOX_NEW_CWD"):
+        return os.path.expanduser(os.environ["REXINBOX_NEW_CWD"])
+    roots = [re.split(r"/\.(?:claude/)?worktrees/", c.cwd)[0] for t in d["tabs"] if t.own_tickets for c in t.claude if c.cwd]
+    return max(set(roots), key=roots.count) if roots else str(Path.home())
+
+
+def new_session(ticket_id, instruction=None, dry_run=False):
+    """`n` on a ticket row: a new worker tab for the ticket in its group's session, adopted by that
+    session's ◆ orchestrator, then shown. `instruction` replaces the group's default one-liner."""
+    d = current()
+    tid = ticket_id.upper()
+    t = d["ticket_by_id"].get(tid)
+    if not t:
+        return [f"{tid} isn't in your Linear list"]
+    probe = Tab("", "", "", "", [])
+    probe.own_tickets = [tid]
+    # A status with no session group (Backlog, Triage) starts in No ticket.
+    group = place_target(probe, d["ticket_by_id"], load_config()) or NO_TICKET
+    pr = next((r["pr"][0] for r in d["tickets"] if r["ticket"]["id"] == tid and r["pr"]), None)
+    task = instruction or new_prompt(t, group, pr)
+    titles = [x["title"] for x in d["ticket_by_id"].values()]
+    name = cap(f"{tid} {short_title(t['title'], titles)}")
+    return launch_worker(d, group, name, new_cwd(d, tid), lambda hello: [f"{task}\n\n{hello}"],
+                         orchestrator_intro("started you"), f"started a new worker for {tid}", dry_run)
+
+
+# Snapshot cells are lists of [text, style] spans; style is one of "", dim, bold, green, yellow, magenta, cyan, red.
+
+STATE_STYLE = {"started": "yellow", "unstarted": "", "triage": "magenta", "backlog": "dim"}
+PR_STYLE = {"merged": "magenta", "approved": "green", "draft": "dim", "closed": "dim"}
+
+
+def span(text, style=""):
+    return [[str(text or ""), style]] if text else []
+
+
+def state_cell(t):
+    return span(t["state"], STATE_STYLE.get(t["type"], "")) if t else []
+
+
+def orch_cell(slug, run=""):
+    return span(slug) + (span("  " + run, "dim") if slug and run else [])
+
+
+def action_focus(tab):
+    return {"kind": "focus", "args": [tab.session_id] + ([tab.window_id] if tab.window_id else [])}
+
+
+INBOX_RE = re.compile(r"^- \[ \] (\S+) · (\S+) · (.+)$")
+
+
+REXORCH = Path(os.environ.get("REXORCH_HOME") or Path.home() / ".rex-orchestrator").expanduser()
+PICKER_TTL = 60
+# The hint line an open picker puts at the very bottom of the pane. Matching only the phrase, anywhere, also hits
+# panes whose scrollback merely quotes it.
+PICKER_RE = re.compile(r"(to navigate|Enter to (select|submit)).*Esc to cancel")
+PICKER_TAIL = 6
+
+
+def rexorch_items():
+    """Open rexorch questions (inbox/<TICKET>.jsonl, status open) and demos ready for approval, as needs items."""
+    try:
+        registry = json.loads((REXORCH / "registry.json").read_text())
+    except (OSError, ValueError):
+        registry = {}
+    items = []
+    for f in sorted((REXORCH / "inbox").glob("*.jsonl")):
+        key = f.stem
+        for line in read_lines(f):
+            try:
+                q = json.loads(line)
+            except ValueError:
+                continue
+            if q.get("status") == "open":
+                reg = registry.get(key) or {}
+                items.append({"source": "rexorch", "id": f"{key} #{q.get('id')}", "reply": f"rexorch:{key}:{q.get('id')}",
+                              "ticket": key, "text": q.get("q") or "", "block": reg.get("block")})
+    for key, reg in registry.items():
+        if reg.get("demo_ready") and not reg.get("closed"):
+            items.append({"source": "demo", "id": f"{key} demo", "ticket": key, "block": reg.get("block"),
+                          "text": f"demo ready for approval: {reg.get('runbook') or 'runbook'}"})
+    return items
+
+
+def picker_question(capture):
+    """The question an open picker (AskUserQuestion) shows, from the pane's last lines; None without a picker."""
+    lines = [l.rstrip() for l in capture.splitlines() if l.strip()]
+    at = next((i for i in range(len(lines) - 1, max(-1, len(lines) - 1 - PICKER_TAIL), -1) if PICKER_RE.search(lines[i])), None)
+    if at is None:
+        return None
+    block = [l.strip(" │╭╮╰╯─☐☒✔") for l in lines[max(0, at - 30):at]]
+    block = [l for l in block if l]
+    asked = [l for l in block if l.endswith("?") and not re.match(r"^(❯\s*)?\d+\.", l)]
+    return asked[-1] if asked else "a question is waiting in this tab"
+
+
+def picker_items(live, block_tab):
+    """Claude panes showing a picker. Claude marks such a session "waiting", so only those panes are captured;
+    read-only (rex capture, never keys). A pane's answer is kept until its status changes or PICKER_TTL
+    passes, and a failed (empty) capture is never kept."""
+    path = CACHE / "pickers.json"
+    try:
+        cache = json.loads(path.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    now = time.time()
+    waiting = {info["block"]: info for info in live.values()
+               if info.get("status") == "waiting" and info.get("block") in block_tab}
+    todo = [b for b, info in waiting.items()
+            if not (hit := cache.get(b)) or hit.get("status_at") != info.get("status_at") or now - hit["at"] >= PICKER_TTL]
+    capture = lambda b: "\n".join(sh("rex", "capture", "-s", block_tab[b].session_id, "-b", b, "--trim").splitlines()[-40:])
+    with ThreadPoolExecutor(8) as pool:
+        for b, text in zip(todo, pool.map(capture, todo)):
+            if text.strip():
+                cache[b] = {"at": now, "status_at": waiting[b].get("status_at"), "q": picker_question(text)}
+    cache = {b: v for b, v in cache.items() if b in waiting}
+    CACHE.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".pickers.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(cache))
+    os.replace(tmp, path)
+    return [{"source": "picker", "id": "picker", "block": b, "text": v["q"]} for b, v in cache.items() if v.get("q")]
+
+
+def words(text):
+    return {w for w in re.findall(r"[a-z0-9#]{3,}", text.lower())}
+
+
+def dedupe(inbox_items, others, keys=None):
+    """Drop a rexorch question that repeats an inbox.md line (same ticket, most words shared); the inbox
+    line keeps both sources and is answered through rexorch, so the worker hears it."""
+    out = list(inbox_items)
+    for o in others:
+        twin = None
+        if o["source"] == "rexorch":
+            for i in out:
+                if i["source"] != "inbox" or "rexorch" in i.get("also", ()):
+                    continue
+                same_ticket = o["ticket"].upper() in [t for t in tickets_in(i["text"], keys)] or o["ticket"].lower() in i["text"].lower()
+                a, b = words(o["text"]), words(i["text"])
+                if same_ticket and a and b and len(a & b) / min(len(a), len(b)) >= 0.5:
+                    twin = i
+                    break
+        if twin:
+            twin.setdefault("also", []).append("rexorch")
+            twin["reply"] = o["reply"]
+        else:
+            out.append(o)
+    return out
+
+
+def parse_inbox(lines):
+    """[(id, slug, action)] for the open `- [ ] <id> · <slug> · <action>` lines."""
+    return [m.groups() for line in lines if (m := INBOX_RE.match(line.strip()))]
+
+
+def map_inbox(items, tabs, main_block=None, keys=None):
+    """{item id: tab} for each open item: a ticket named in the action goes to that ticket's tab, else the
+    run slug to its orchestrator tab, else main's window."""
+    main = next((t for t in tabs if main_block and any(b.get("block_id") == main_block for b in t.blocks)), None)
+    out = {}
+    for item_id, slug, action in items:
+        tab = next((t for tid in tickets_in(action, keys) for t in tabs if t.window_id and t.own_tickets == [tid]), None)
+        tab = tab or next((t for t in tabs if t.role == "orchestrator" and t.run == slug), None) or main
+        if tab:
+            out[item_id] = tab
+    return out
+
+
+def group_rank(label, main_session_label, positions, states=()):
+    """Sort key for session groups: ▲ Priority, main, ▣ projects, statuses in workflow order, No ticket, the rest."""
+    if label == PRIORITY:
+        return (0, 0, label)
+    if label == main_session_label:
+        return (1, 0, label)
+    if label.startswith("▣ "):
+        return (2, 0, label)
+    if label in positions:
+        return (3, positions[label], label)
+    if label in states:
+        return (3, 10_000 + list(states).index(label), label)
+    if label == NO_TICKET:
+        return (4, 0, label)
+    return (5, 0, label)
+
+
+def needs_rows(items, tabs, main_tab, rank, ticket_by_id=None, pr_of=None, keys=None):
+    """Rows for the Needs you view: every open item (inbox.md, rexorch questions and demos, open pickers)
+    under one header per session, in group order. Each item gets a context line (source, id, ticket and
+    title or its tab) and the question with jargon spelled out. Enter on a picker goes to the asking tab;
+    anything else to the session's main-thread (top-level main when it has none); `a` answers where it can."""
+    by_session = {}
+    for it in items:
+        tab = it.get("tab") or main_tab
+        by_session.setdefault(tab.session_id if tab else "", (tab, []))[1].append(it)
+    rows = []
+    for sid in sorted(by_session, key=lambda x: rank(x) if x else (9,)):
+        tab, entries = by_session[sid]
+        lead, _ = session_pair(tabs, sid) if sid else (None, None)
+        go = lead or main_tab
+        rows.append({"cells": [span(short_label(tab.session_label) if tab else "main", "bold")
+                               + span(f"  ● {len(entries)}", "yellow")], "action": None, "gap": bool(rows), "header": True})
+        for it in entries:
+            item_tab = it.get("tab")
+            tid = next(iter(tickets_in(f"{it.get('ticket') or ''} {it['text']}", keys)), None)
+            if not tid and item_tab and len(item_tab.own_tickets) == 1:
+                tid = item_tab.own_tickets[0]
+            t = (ticket_by_id or {}).get(tid) if tid else None
+            if t:
+                pr = (pr_of or {}).get(tid)
+                context = span(tid, "bold") + span(f"  {t['title']}") + (span(f"  #{pr}", "dim") if pr else [])
+            else:
+                context = span(item_tab.label if item_tab and item_tab.label else short_label(tab.session_label) if tab else "main", "dim")
+            source = "+".join([it["source"], *it.get("also", [])])
+            question = expand_jargon(it["text"], (t or {}).get("ac") or ())
+            jump = action_focus(item_tab) if it["source"] == "picker" and item_tab else (action_focus(go) if go else None)
+            rows.append({"cells": [span(source, "cyan" if it["source"] == "picker" else "dim"), span(it["id"], "yellow"), context],
+                         "reply": it.get("reply"), "wrap": question, "action": jump,
+                         "detail": f"{source} · {it['id']} · {question}"})
+    return rows
+
+
+def reply(item_id, text, main_session, main_block):
+    """Types `<id>: <text>` into main's pane without pressing Enter; Jordan reviews and submits it there."""
+    if not (main_session and main_block):
+        return "main thread not found"
+    sh("rex", "send", "-s", main_session, "-b", main_block, f"{item_id}: {text}")
+    return "typed into main, press Enter there"
+
+
+SHORT_STATUS = {"In Progress": "Prog", "In Review": "Review", "Acceptance Testing on TST": "AT-TST",
+                "Acceptance Testing on STG": "AT-STG", "Todo": "Todo", "Code Complete": "Done?"}
+TICKET_GROUPS = ("Todo", "In Progress", "In Review", "Acceptance Testing on TST", "Acceptance Testing on STG", "Post Release")
+
+
+VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+
+def version_of(ticket):
+    """The ticket's release version from a Linear label like 2.57.0, as (text, numeric key), or None."""
+    for name, _ in ticket.get("labels") or []:
+        if m := VERSION_RE.match(name.strip()):
+            return name.strip(), tuple(int(x) for x in m.groups())
+    return None
+
+
+def by_version(rows):
+    """[(version or "Other", rows)] oldest release first, numerically (2.9.0 before 2.10.0); unlabelled last.
+    Within a version: JORDAN-labelled tickets, then REGRESSION, then the rest."""
+    groups = {}
+    for r in rows:
+        v = version_of(r["ticket"])
+        groups.setdefault(v or ("Other", None), []).append(r)
+    order = sorted(groups, key=lambda v: (v[1] is None, v[1] or ()))
+    owner = lambda r: next((i for i, name in enumerate(("JORDAN", "REGRESSION"))
+                            if any(lb.upper() == name for lb, _ in r["ticket"].get("labels") or [])), 2)
+    return [(v[0], sorted(groups[v], key=owner)) for v in order]
+
+
+def group_members(state, rows):
+    """A status group's tickets in display order: Acceptance Testing groups go by release, then owner
+    (by_version), as one flat list (the version already shows as a label); other groups keep their order."""
+    if state.startswith("Acceptance Testing"):
+        return [r for _, members in by_version(rows) for r in members]
+    return rows
+
+
+def short_status(state):
+    return SHORT_STATUS.get(state) or ("Post" if state.startswith("Post Release") else state[:6])
+
+
+def ticket_group_rank(state, ticket):
+    """Tickets view group order: TICKET_GROUPS (a prefix matches, so both Post Release states land there),
+    then other statuses in Linear workflow order."""
+    for i, name in enumerate(TICKET_GROUPS):
+        if state == name or state.startswith(name):
+            return (0, i, ticket.get("position") or 0)
+    return (1, ticket.get("position") or 0, 0)
+
+
+def snapshot(force_linear=False):
+    tickets, err = cached_linear(force_linear)
+    d = gather(tickets)
+    now = time.time()
+    by_id = d["ticket_by_id"]
+
+    cfg = load_config()
+    marks = set(cfg["priority"])
+    titles = [t["title"] for t in tickets]
+    main_win = main_window(d["tabs"], d["main_block"])
+
+    def ticket_row(r, group, show_status=False):
+        tk, pr = r["ticket"], r["pr"]
+        if r["tabs"]:
+            tab = r["tabs"][0]
+            where = span("● ", "green" if tab.claude else "dim") + span(tab.label or short_label(tab.session_label))
+            if len(r["tabs"]) > 1:
+                where += span(f" +{len(r['tabs']) - 1}", "dim")
+            act = action_focus(tab)
+        elif r["closed"]:
+            c = r["closed"][0]
+            where = span("↻ ", "cyan") + span(closed_name(c, by_id, d["claims"], titles), "dim")
+            act = {"kind": "resume", "args": [c.sid]}
+        else:
+            url = (tk.get("pr_urls") or {}).get(pr[0]) if pr else None
+            where = span("no tab", "dim") if tk["state"] == "In Review" else []
+            act = {"kind": "open", "args": [url]} if url else None
+        return {"cells": [span(tk["id"], "bold"), span(tk["title"]), [], span(short_status(tk["state"]), STATE_STYLE.get(tk["type"], "")) if show_status else [],
+                          where, span(short_stage(r["stage"])), pr_cell(pr[0], pr[1]) if pr else [],
+                          span(f"● {r['inbox']}" if r["inbox"] else "", "yellow"),
+                          orch_cell(r["orch"]), span(fmt_age(r["age"]), "dim"), span(fmt_cost(r["cost"]), "dim")],
+                "action": act, "chips": tk.get("labels") or [], "mark": tk["id"], "pin": tk["id"], "group": group,
+                "detail": f"{tk['id']} · {tk['state']}" + (f" · {r['stage']}" if r["stage"] else ""),
+                "new": tk["id"], "new_prompt": new_prompt(tk, group if group != PRIORITY else tk["state"], pr[0] if pr else None)}
+
+    def wanted(r):
+        pr = (r["pr"] or (None, None))[1]
+        open_pr = pr["state"] in ("open", "draft") if pr else any(st not in ("merged", "closed", "canceled") for _, st in r["prs"])
+        return bool(r["tabs"] or r["closed"] or open_pr or r["inbox"] or r["ticket"]["state"] in ("In Progress", "In Review"))
+
+    trows = []
+
+    def group(key, title, rows, collapsible=True, count=None):
+        trows.append({"cells": [span(title, "bold") + span(f"  {len(rows) if count is None else count}", "dim")], "action": None,
+                      "gap": bool(trows), "header": True, "group": key})
+        hidden = 0
+        for row, keep in rows:
+            row["hidden"] = collapsible and not keep
+            hidden += row["hidden"]
+            trows.append(row)
+        if hidden:
+            trows.append({"cells": [[], span(f"+{hidden} more", "dim")], "action": None, "toggle": key,
+                          "more": hidden, "group": key})
+
+    marked = [r for r in d["tickets"] if r["ticket"]["id"] in marks
+              or any(t.window_id in marks or any(c.sid in marks for c in t.claude) for t in r["tabs"])]
+    if marked:
+        group(PRIORITY, PRIORITY, [(ticket_row(r, PRIORITY, show_status=True), True) for r in marked], collapsible=False)
+    by_state = {}
+    for r in d["tickets"]:
+        by_state.setdefault(r["ticket"]["state"], []).append(r)
+    for state in sorted(by_state, key=lambda st: ticket_group_rank(st, by_state[st][0]["ticket"])):
+        group(state, state, [(ticket_row(r, state), wanted(r)) for r in group_members(state, by_state[state])])
+
+    loose = [tab for tab in d["tabs"] if tab.window_id and tab.claude and not tab.own_tickets
+             and tab.role not in FIXED_ROLES and tab.window_id != main_win]
+    loose_closed = [c for c in d["closed"] if not c.tickets]
+    nt = []
+    for tab in loose:
+        started = [c.started for c in tab.claude if c.started]
+        nt.append(({"cells": [span("⌀", "dim"), span("● ", "green") + span(tab.label), [], [], [],
+                               span(short_stage(next((c.stage for c in tab.claude if c.stage), ""))), [], [],
+                               orch_cell(tab.orch), span(fmt_age(now - min(started)) if started else "", "dim"),
+                               span(fmt_cost(sum(c.cost for c in tab.claude)), "dim")],
+                    "action": action_focus(tab), "mark": tab.window_id, "group": NO_TICKET}, True))
+    for c in loose_closed:
+        nt.append(({"cells": [span("⌀", "dim"), span(closed_name(c, by_id, d["claims"], titles)), [], [],
+                               span("↻ ", "cyan") + span(c.last_state or "closed", "dim"), span(c.stage), [], [], orch_cell(c.orch),
+                               span(fmt_age((c.ended or now) - c.started) if c.started else "", "dim"),
+                               span(fmt_cost(c.cost), "dim")],
+                    "action": {"kind": "resume", "args": [c.sid]}, "dismiss": c.sid, "group": NO_TICKET}, True))
+    if nt:
+        group(NO_TICKET, NO_TICKET, nt, collapsible=False)
+
+    shared = {}
+    for r in d["tickets"]:
+        project = r["ticket"].get("project") or {}
+        if r["tabs"] and project.get("id") and project["id"] not in cfg["projects"]:
+            shared.setdefault(project["name"], set()).update(t.window_id for t in r["tabs"])
+    best = max(shared.items(), key=lambda kv: len(kv[1]), default=None)
+    hint = f"P pin ▣ {best[0]}: {len(best[1])} tabs" if best and len(best[1]) >= 2 else ""
+
+    items = parse_inbox(d["inbox_lines"])
+    where = map_inbox(items, d["tabs"], d["main_block"], d["keys"])
+    badge = {}
+    for item_id, tab in where.items():
+        badge[tab.window_id] = badge.get(tab.window_id, 0) + 1
+    main_tab = next((t for t in d["tabs"] if t.window_id == main_window(d["tabs"], d["main_block"])), None)
+    positions = {}
+    for t in tickets:
+        positions[t["state"]] = min(positions.get(t["state"], 1e9), t.get("position") or 0)
+    groups = {}
+    for tab in d["tabs"]:
+        groups.setdefault(tab.session_id, []).append(tab)
+    rank = lambda sid: group_rank(groups[sid][0].session_label, main_tab.session_label if main_tab else None,
+                                  positions, SORT_STATES)
+    order = sorted(groups, key=rank)
+
+    srows = []
+    for sid in order:
+        tabs = groups[sid]
+        n = sum(badge.get(t.window_id, 0) for t in tabs)
+        head = span(short_label(tabs[0].session_label) or "—", "bold") + (span(f"  ● {n}", "yellow") if n else [])
+        srows.append({"cells": [head], "action": action_focus(tabs[0]) if tabs[0].window_id else None,
+                      "gap": bool(srows), "header": True})
+        for tab in tabs:
+            if not tab.window_id:
+                srows.append({"cells": [[], span("  no tabs", "dim")], "action": None})
+                continue
+            tid = tab.own_tickets[0] if len(tab.own_tickets) == 1 else ""
+            started = [c.started for c in tab.claude if c.started]
+            name = span("  ● ", "green") if tab.claude else span("    ")
+            name += span(tab.label or "—", "" if tab.claude else "dim")
+            t = by_id.get(tid)
+            srows.append({"cells": [[], name, span(f"● {badge[tab.window_id]}" if badge.get(tab.window_id) else "", "yellow"),
+                                    span(tid), span(short_status(t["state"]), STATE_STYLE.get(t["type"], "")) if t else [],
+                                    orch_cell(tab.orch),
+                                    span(short_stage(next((c.stage for c in tab.claude if c.stage), ""))),
+                                    span(fmt_age(now - min(started)) if started else "", "dim"),
+                                    span(fmt_cost(sum(c.cost for c in tab.claude)), "dim"), []],
+                          "action": action_focus(tab), "mark": tab.window_id,
+                          "detail": " · ".join(x for x in (tab.label, tid, next((c.stage for c in tab.claude if c.stage), "")) if x)})
+
+    pr_of = {r["ticket"]["id"]: r["pr"][0] for r in d["tickets"] if r["pr"]}
+    ticket_tab = lambda key: next((t for t in d["tabs"] if t.window_id and t.own_tickets == [key.upper()]), None)
+    inbox_items = [{"source": "inbox", "id": i, "reply": i, "text": a, "tab": where.get(i)} for i, _, a in items]
+    others = rexorch_items() + picker_items(d["live"], d["block_tab"])
+    for it in others:
+        it["tab"] = d["block_tab"].get(it.get("block") or "") or (ticket_tab(it["ticket"]) if it.get("ticket") else None)
+    needs = dedupe(inbox_items, others, d["keys"])
+    nrows = needs_rows(needs, d["tabs"], main_tab, rank, by_id, pr_of, d["keys"])
+
+    closed = sorted(d["closed"], key=lambda c: -(c.ended or c.started or 0))
+    if closed:
+        srows.append({"cells": [span("Closed", "bold")], "action": None, "gap": True, "header": True})
+    for c in closed:
+        tid = c.tickets[0] if c.tickets else ""
+        t = by_id.get(tid)
+        srows.append({"cells": [[], span("  ↻ ", "cyan") + span(closed_name(c, by_id, d["claims"], titles)), [], span(tid),
+                                span(short_status(t["state"]), STATE_STYLE.get(t["type"], "")) if t else [], orch_cell(c.orch), span(c.stage),
+                                span(fmt_age((c.ended or now) - c.started) if c.started else "", "dim"),
+                                span(fmt_cost(c.cost), "dim"), span(c.last_state, "dim")],
+                      "action": {"kind": "resume", "args": [c.sid]}, "dismiss": c.sid})
+
+    live = sum(1 for tab in d["tabs"] if tab.claude)
+    return {
+        "summary": f"{len(d['tickets'])} tickets  ·  {live} live sessions  ·  {len(closed)} resumable  ·  {d['inbox']} in inbox",
+        "error": err or d["pr_error"],
+        "hint": hint,
+        "views": [
+            # [name, width (0 = takes the rest), priority (higher drops first when the pane is narrow)]
+            {"name": "Tickets", "chip_col": 2, "columns": [["Ticket", 9, 0], ["Title", 40, 0], ["Labels", 26, 1], ["St", 6, 1], ["Rex tab", 24, 1],
+                                            ["Stage", 16, 2], ["PR", 19, 1], ["Inbox", 3, 2], ["Orchestrator", 16, 4],
+                                            ["Age", 6, 5], ["Cost est.", 9, 5]], "rows": trows},
+            {"name": "Sessions", "columns": [["Session", 3, 0], ["Tab", 30, 0], ["Q", 4, 0], ["Ticket", 11, 1], ["St", 6, 3],
+                                             ["Orchestrator", 20, 2], ["Stage", 16, 2], ["Age", 6, 4],
+                                             ["Cost est.", 9, 4], ["Note", 0, 5]], "rows": srows},
+            {"name": f"Needs you ({len(needs)})", "flex_max": 1000,
+             "columns": [["Src", 13, 1], ["Item", 18, 0], ["Question", 0, 0]], "rows": nrows},
+        ],
+    }
+
+
+def closed_session(sid):
+    try:
+        reg = json.loads((REGISTRY / f"{sid}.json").read_text())
+    except (OSError, ValueError):
+        reg = {}
+    return Sess(sid, cwd=reg.get("cwd") or "", branch=reg.get("branch") or "", label=reg.get("label") or "",
+                rex_session=reg.get("rex_session") or "", tickets=tickets_in(reg.get("ticket") or ""))
+
+
+def main(argv):
+    cmd = argv[0] if argv else ""
+    if cmd == "json":
+        json.dump(snapshot("--linear" in argv), sys.stdout)
+        return 0
+    if cmd in ("sort", "rename", "place"):
+        lines = sort_tabs(dry_run="--dry-run" in argv, rename=cmd != "place", place=cmd != "rename")
+        print("\n".join(lines) if lines else f"nothing to {cmd}")
+        return 0
+    if cmd == "priority" and len(argv) >= 2 and argv[1] in ("add", "rm", "toggle", "ls"):
+        if argv[1] != "ls" and len(argv) < 3:
+            print("usage: rexinbox priority add|rm <TICKET|window id|here>")
+            return 2
+        print("\n".join(priority(argv[1], argv[2] if len(argv) > 2 else None, "--dry-run" in argv)))
+        return 0
+    if cmd == "reply" and len(argv) >= 3 and argv[1].startswith("rexorch:"):
+        _, key, qid = argv[1].split(":", 2)
+        r = subprocess.run(["rexorch", "answer", key, qid, " ".join(argv[2:])], capture_output=True, text=True, timeout=30)
+        print("answered through rexorch; the worker has it" if r.returncode == 0 else (r.stderr or r.stdout).strip())
+        return r.returncode
+    if cmd == "reply" and len(argv) >= 3:
+        d = current()
+        main_win = main_window(d["tabs"], d["main_block"])
+        main_session = next((t.session_id for t in d["tabs"] if t.window_id == main_win), None)
+        print(reply(argv[1], " ".join(argv[2:]), main_session, d["main_block"]))
+        return 0
+    if cmd == "dismiss" and len(argv) == 2:
+        set_registry(argv[1], dismissed=True)
+        print(f"dismissed {argv[1][:8]}")
+        return 0
+    if cmd == "open" and len(argv) == 2:
+        sh("rex", "open", argv[1])
+        print(f"opened {argv[1]}")
+        return 0
+    if cmd == "new" and len(argv) >= 2:
+        instruction = argv[argv.index("--prompt") + 1] if "--prompt" in argv[:-1] else None
+        lines = new_session(argv[1], instruction, dry_run="--dry-run" in argv)
+        print("\n".join(lines))
+        return 1 if any("failed" in l or "isn't in" in l for l in lines) else 0
+    if cmd == "pin" and len(argv) == 2:
+        print(pin_project(argv[1]))
+        return 0
+    if cmd == "focus" and len(argv) >= 2:
+        err = focus(argv[1], argv[2] if len(argv) > 2 else "")
+        if err:
+            print(err)
+        return 1 if err else 0
+    if cmd == "resume" and len(argv) >= 2:
+        lines = resume(argv[1], dry_run="--dry-run" in argv)
+        print("\n".join(lines))
+        return 1 if any("failed" in l or l.startswith("cwd is gone") for l in lines) else 0
+    print(__doc__.strip())
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
