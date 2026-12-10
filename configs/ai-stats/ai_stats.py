@@ -51,15 +51,25 @@ SERIES_COLORS = {"opus": "35", "fable": "36", "sonnet": "34", "haiku": "32", "ad
 COMMAND_RE = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 
 # $/MTok (input, output, cache read); first prefix match wins. Cache writes bill 1.25x input (5m) or 2x (1h).
+# From the claude-api skill's model table (cached 2026-11-03). rexinbox prices through cost_usd too.
 # ponytail: only models seen in recent transcripts; Opus 4.1 and older would price at Opus 5 rates.
 PRICES = (
+    ("claude-fable-5-2", 8, 40, 0.20),
+    ("claude-mythos-5-2", 8, 40, 0.20),
     ("claude-fable-5-1", 10, 50, 0.25),
+    ("claude-mythos-5-1", 10, 50, 0.25),
     ("claude-fable", 10, 50, 1.0),
+    ("claude-mythos", 10, 50, 1.0),
+    ("claude-opus-5-5", 4, 20, 0.20),
     ("claude-opus", 5, 25, 0.5),
+    ("claude-sonnet-5-5", 2, 10, 0.10),
     ("claude-sonnet-5", 2, 10, 0.2),
     ("claude-sonnet", 3, 15, 0.3),
+    ("claude-haiku-5-5", 0.10, 0.50, 0.01),  # cache-read rate unpublished; assumed 0.1x input
     ("claude-haiku", 1, 5, 0.1),
 )
+# (prefix, prompt-token threshold, input, output, cache read): rates once a prompt passes the threshold.
+LONG_CONTEXT = (("claude-haiku-5-5", 100_000, 0.50, 2.50, 0.05),)
 
 Usage = namedtuple("Usage", "key ts day weekday hour fam model tokens output thinking cost input cache_read session project worktree subagent tool")
 Lines = namedtuple("Lines", "key day project added removed")
@@ -198,6 +208,18 @@ def limit_rows(limits, now, width=36, labels=LABELS):
     return rows
 
 
+FAMILY_PREFIXES = frozenset(("claude-opus", "claude-sonnet", "claude-haiku", "claude-fable", "claude-mythos"))
+
+
+def price_kind(model):
+    """How cost_usd prices a model id: "exact" (a version entry), "fallback" (only the family rate, so a
+    new version bills at an older one's price) or "none" (unpriced, costs $0)."""
+    for prefix, *_ in PRICES:
+        if model.startswith(prefix):
+            return "fallback" if prefix in FAMILY_PREFIXES else "exact"
+    return "none"
+
+
 def cost_usd(model, u):
     """API-equivalent dollars for one response's usage; 0 for an unpriced model."""
     for prefix, inp, out, read in PRICES:
@@ -207,6 +229,10 @@ def cost_usd(model, u):
         return 0.0
     w1h = (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
     w5m = (u.get("cache_creation_input_tokens") or 0) - w1h
+    prompt = (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
+    for lprefix, threshold, linp, lout, lread in LONG_CONTEXT:
+        if model.startswith(lprefix) and prompt > threshold:
+            inp, out, read = linp, lout, lread
     fast = 2 if u.get("speed") == "fast" else 1
     return fast * ((u.get("input_tokens") or 0) * inp + (u.get("output_tokens") or 0) * out
                    + w5m * inp * 1.25 + w1h * inp * 2 + (u.get("cache_read_input_tokens") or 0) * read) / 1e6

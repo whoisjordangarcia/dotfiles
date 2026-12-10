@@ -218,6 +218,14 @@ check("1h cache writes at 2x, 5m at 1.25x", cs.cost_usd("claude-sonnet-5", {
     "cache_creation_input_tokens": 2_000_000, "cache_creation": {"ephemeral_1h_input_tokens": 1_000_000}}) == 2 * 2 + 2 * 1.25)
 check("fast mode doubles the price", cs.cost_usd("claude-opus-5", {"output_tokens": 1_000_000, "speed": "fast"}) == 50)
 check("unknown model costs nothing", cs.cost_usd("claude-mystery", {"input_tokens": 1}) == 0)
+check("price_kind: a version entry is exact", cs.price_kind("claude-opus-5-5-20261101") == "exact")
+check("price_kind: a new version priced only by its family is a fallback", cs.price_kind("claude-opus-6") == "fallback")
+check("price_kind: every family prefix is a fallback", all(cs.price_kind(f + "-9") == "fallback" for f in sorted(cs.FAMILY_PREFIXES)))
+check("price_kind: an unknown model is unpriced", cs.price_kind("claude-x") == "none")
+check("opus 5.5 at $4/$20, cache reads $0.20", cs.cost_usd("claude-opus-5-5", {
+    "input_tokens": 1_000_000, "output_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000}) == 24.2)
+check("sonnet 5.5 cache reads at $0.10/MTok", cs.cost_usd("claude-sonnet-5-5", {"cache_read_input_tokens": 1_000_000}) == 0.1)
+check("fable 5.2 at $8/$40", cs.cost_usd("claude-fable-5-2", {"input_tokens": 1_000_000, "output_tokens": 1_000_000}) == 48)
 
 rows = [plain(r) for r in cs.column_chart([{}, {"opus": 4}, {"opus": 8}], ["opus"], height=2, recent=0)]
 check("chart top row fills only the max column", rows[0].endswith("┤    █ "))
