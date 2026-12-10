@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""rexrun: bookkeeping for a rex-main-thread run (skill: rex-main-thread). State lives under $REXRUN_HOME
+(default ~/.rex-main); the run is $REX_MAIN_RUN.
+
+usage: rexrun status "<phase>"
+       rexrun ask <n> "<action>" [--ticket T] [--title X] [--pr N] [--option A ...] [--recommended I] [--multi]
+       rexrun resolve <id> "<answer>"
+       rexrun done
+       rexrun handoff <to> <file>
+       rexrun wait [--timeout SECS]                exit 124 on timeout
+       rexrun send (-b BLOCK [-s SESSION] | -w WINDOW | --main | --orch) "<text>"
+       rexrun prune [--dry-run]
+"""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+HOME = Path(os.environ.get("REXRUN_HOME") or Path.home() / ".rex-main").expanduser()
+INBOX = HOME / "inbox.md"
+QUESTIONS = HOME / "questions"
+LONG_TEXT = 300
+
+
+def die(msg, code=1):
+    print(f"rexrun: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def run_dir():
+    d = os.environ.get("REX_MAIN_RUN")
+    if not d:
+        die("REX_MAIN_RUN is not set: run this from an orchestrator or worker tab")
+    return Path(d)
+
+
+def slug():
+    return run_dir().name
+
+
+def stamp():
+    return time.strftime("%Y-%m-%dT%H:%M")
+
+
+@contextmanager
+def inbox_lock():
+    HOME.mkdir(parents=True, exist_ok=True)
+    with open(HOME / "inbox.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def inbox_lines():
+    try:
+        return INBOX.read_text().splitlines()
+    except OSError:
+        return []
+
+
+def line_re(item_id, state=r"[ x]"):
+    return re.compile(rf"^- \[{state}\] {re.escape(item_id)} · ")
+
+
+def ticked_ids(lines):
+    return {m.group(1) for m in (re.match(r"^- \[x\] (\S+) · ", l) for l in lines) if m}
+
+
+def open_ids(lines):
+    return {m.group(1) for m in (re.match(r"^- \[ \] (\S+) · ", l) for l in lines) if m}
+
+
+# --- rex ---------------------------------------------------------------------
+
+def sh(*cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        return r.returncode, r.stdout, r.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+
+
+def rex_json(*args):
+    code, out, _ = sh("rex", *args, "--json")
+    try:
+        return json.loads(out) if code == 0 else None
+    except json.JSONDecodeError:
+        return None
+
+
+def session_of_block(block):
+    """The session whose windows hold BLOCK: a tab that rexinbox moved is 'not found' without its session."""
+    for s in (rex_json("ls") or {}).get("sessions") or []:
+        for w in (rex_json("window", "ls", "-s", s["session_id"]) or {}).get("windows") or []:
+            for layer in w.get("layers") or []:
+                if any(b.get("block_id") == block for b in layer.get("blocks") or []):
+                    return s["session_id"]
+    return None
+
+
+def send_line(block, session=None, text="", window=None):
+    """This Rex build has no `rex send --submit`: paste, then Enter. Without a session the block is tried
+    where it is first, then looked up across sessions."""
+    sessions = [session] if session or window else [None, "lookup"]
+    err = ""
+    for s in sessions:
+        if s == "lookup":
+            s = session_of_block(block)
+            if not s:
+                break
+        flag = (["-s", s] if s else []) + (["-w", window] if window else [])
+        target = ["-b", block] if block else []
+        code, _, err = sh("rex", "send", *flag, *target, text)
+        if code == 0:
+            code, _, err = sh("rex", "send-key", *flag, *target, "enter")
+        if code == 0:
+            return True, ""
+    return False, err.strip() or f"block {block} not found"
+
+
+def ping(who, text):
+    block = os.environ.get(f"REX_{who}_BLOCK")
+    if not block:
+        print(f"rexrun: REX_{who}_BLOCK is not set, not pinging", file=sys.stderr)
+        return
+    ok, err = send_line(block, os.environ.get(f"REX_{who}_SESSION"), text)
+    if not ok:
+        print(f"rexrun: ping failed: {err}", file=sys.stderr)
+
+
+# --- commands ----------------------------------------------------------------
+
+def write_status(phase):
+    d = run_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / ".status.tmp"
+    tmp.write_text(f"{phase} · {stamp()}\n")
+    os.replace(tmp, d / "status.md")
+
+
+def cmd_status(args):
+    if len(args) != 1:
+        die('usage: rexrun status "<phase>"', 2)
+    write_status(args[0])
+
+
+def take(args, flag, many=False):
+    out = []
+    while flag in args:
+        i = args.index(flag)
+        if i + 1 >= len(args):
+            die(f"{flag} needs a value", 2)
+        out.append(args[i + 1])
+        del args[i:i + 2]
+    return out if many else (out[-1] if out else None)
+
+
+def cmd_ask(args):
+    args = list(args)
+    multi = "--multi" in args
+    if multi:
+        args.remove("--multi")
+    ticket, title, pr, rec = (take(args, f) for f in ("--ticket", "--title", "--pr", "--recommended"))
+    options = take(args, "--option", many=True)
+    if len(args) != 2 or not args[0].isdigit():
+        die('usage: rexrun ask <n> "<action>" [--ticket T --title X --pr N --option A --recommended I --multi]', 2)
+    item_id = f"{slug()}-{args[0]}"
+    action = " ".join(args[1].split())
+    with inbox_lock():
+        if any(line_re(item_id).match(l) for l in inbox_lines()):
+            print(f"{item_id} already asked")
+            return
+        HOME.mkdir(parents=True, exist_ok=True)
+        with open(INBOX, "a") as f:
+            f.write(f"- [ ] {item_id} · {slug()} · {action} · @{stamp()}\n")
+        if options:
+            QUESTIONS.mkdir(parents=True, exist_ok=True)
+            data = {"ticket": ticket, "title": title, "pr": int(pr) if pr and pr.isdigit() else pr,
+                    "ask": action, "options": options,
+                    "recommended": int(rec) if rec is not None else None, "multiSelect": multi}
+            data = {k: v for k, v in data.items() if v not in (None, "")}
+            data["multiSelect"] = multi
+            tmp = QUESTIONS / f".{item_id}.tmp"
+            tmp.write_text(json.dumps(data, ensure_ascii=False) + "\n")
+            os.replace(tmp, QUESTIONS / f"{item_id}.json")
+    ping("MAIN", f"[inbox] {slug()}: new action {item_id}")
+    print(f"asked {item_id}")
+
+
+def drop_sidecar(item_id):
+    try:
+        (QUESTIONS / f"{item_id}.json").unlink()
+        return True
+    except OSError:
+        return False
+
+
+def cmd_resolve(args):
+    if len(args) != 2:
+        die('usage: rexrun resolve <id> "<answer>"', 2)
+    item_id, answer = args[0], " ".join(args[1].split())
+    with inbox_lock():
+        lines = inbox_lines()
+        hit = next((i for i, l in enumerate(lines) if line_re(item_id, r" ").match(l)), None)
+        if hit is None:
+            die(f"no open item {item_id}")
+        lines[hit] = lines[hit].replace("- [ ]", "- [x]", 1) + f" → {answer}"
+        tmp = HOME / "inbox.md.tmp"
+        tmp.write_text("\n".join(lines) + "\n")
+        os.replace(tmp, INBOX)
+    drop_sidecar(item_id)
+    print(f"resolved {item_id}")
+
+
+def cmd_done(args):
+    d = run_dir()
+    if not (d / "summary.md").is_file() or not (d / "summary.md").read_text().strip():
+        die(f"{d}/summary.md is missing or empty: write the summary first")
+    write_status("done")
+    mine = [l for l in inbox_lines() if re.match(rf"^- \[ \] {re.escape(slug())}-\d+ · ", l)]
+    swept = [i for i in ticked_ids(inbox_lines()) if i.startswith(slug() + "-") and drop_sidecar(i)]
+    ping("MAIN", f"[done] {slug()}")
+    print(f"done {slug()}; removed {len(swept)} stale question file(s)")
+    if mine:
+        print("still open in the inbox (left open):")
+        for l in mine:
+            print(" ", l)
+
+
+def cmd_handoff(args):
+    if len(args) != 2:
+        die("usage: rexrun handoff <to> <file>", 2)
+    write_status(f"handed off → {args[0]} ({args[1]})")
+
+
+def snapshot(d):
+    out = {}
+    for p in sorted(d.glob("*")):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if p.is_file() and not p.name.startswith("."):
+            out[p.name] = [st.st_mtime_ns, st.st_size]
+    return out
+
+
+def cmd_wait(args):
+    args = list(args)
+    timeout = float(take(args, "--timeout") or 540)
+    d = run_dir() / "workers"
+    d.mkdir(parents=True, exist_ok=True)
+    seen_file = run_dir() / ".wait-seen.json"
+    try:
+        seen = json.loads(seen_file.read_text())
+    except (OSError, json.JSONDecodeError):
+        seen = {}  # first call: every existing worker file counts as news
+    deadline = time.monotonic() + timeout
+    while True:
+        now = snapshot(d)
+        changed = [n for n in now if seen.get(n) != now[n]]
+        if changed:
+            seen_file.write_text(json.dumps(now))
+            for n in changed:
+                try:
+                    first = (d / n).read_text().splitlines()[0] if (d / n).stat().st_size else ""
+                except (OSError, IndexError):
+                    first = ""
+                print(f"{d / n}: {first}")
+            return 0
+        if time.monotonic() >= deadline:
+            return 124
+        time.sleep(1)
+
+
+def cmd_send(args):
+    args = list(args)
+    block, session, window = take(args, "-b"), take(args, "-s"), take(args, "-w")
+    for flag, who in (("--main", "MAIN"), ("--orch", "ORCH")):
+        if flag in args:
+            args.remove(flag)
+            block = os.environ.get(f"REX_{who}_BLOCK")
+            session = os.environ.get(f"REX_{who}_SESSION")
+            if not block:
+                die(f"REX_{who}_BLOCK is not set")
+    if not (block or window) or len(args) != 1:
+        die('usage: rexrun send (-b BLOCK [-s SESSION] | -w WINDOW | --main | --orch) "<text>"', 2)
+    text = args[0].strip()
+    if len(text) > LONG_TEXT or "\n" in text:
+        msgs = Path(os.environ.get("REX_MAIN_RUN") or HOME) / "msgs"
+        msgs.mkdir(parents=True, exist_ok=True)
+        n = 1 + max([int(p.stem) for p in msgs.glob("*.md") if p.stem.isdigit()] or [0])
+        path = msgs / f"{n}.md"
+        path.write_text(text + "\n")
+        text = f"read {path}"
+    ok, err = send_line(block, session, text, window)
+    if not ok:
+        die(f"send failed: {err}")
+    print(text)
+
+
+def cmd_prune(args):
+    dry = "--dry-run" in args
+    live = open_ids(inbox_lines())
+    gone = [p for p in sorted(QUESTIONS.glob("*.json")) if p.stem not in live]
+    for p in gone:
+        print(f"{'would delete' if dry else 'deleted'} {p}")
+        if not dry:
+            p.unlink(missing_ok=True)
+    print(f"{len(gone)} stale question file(s) {'found' if dry else 'removed'}; {len(live)} open item(s)")
+
+
+COMMANDS = {"status": cmd_status, "ask": cmd_ask, "resolve": cmd_resolve, "done": cmd_done, "handoff": cmd_handoff,
+            "wait": cmd_wait, "send": cmd_send, "prune": cmd_prune}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in COMMANDS:
+        print(__doc__)
+        return 0 if not argv or argv[0] in ("-h", "--help", "help") else 2
+    return COMMANDS[argv[0]](argv[1:]) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

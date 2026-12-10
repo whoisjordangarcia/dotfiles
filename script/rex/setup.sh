@@ -17,6 +17,12 @@ esac
 mkdir -p "$REX_DIR"
 link_file "$SCRIPT_DIR/../../configs/rex/init.lua" "$REX_DIR/init.lua"
 
+# Helpers the main-thread skill's agents call by name (rexrun: run bookkeeping; show-report: HTML beside rexinbox).
+mkdir -p "$HOME/.local/bin"
+for helper in rexrun show-report; do
+	link_file "$SCRIPT_DIR/../../configs/rex/bin/$helper" "$HOME/.local/bin/$helper"
+done
+
 # Automatic tab names (configs/rex/autoname.lua) and the floating Todo + Claude panes
 # (configs/rex/todo-float.lua) need a long-running `rex do`; event handlers and timers
 # can't live in init.lua. macOS keeps each alive with launchd.
