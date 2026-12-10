@@ -26,7 +26,8 @@ hint. `answer ID a,c` does the same from the shell.
    session the item's owner names. That session is the one whose label, slugged, equals the owner:
    `In Progress` → `in-progress`. If several sessions share that label, the pane's own session wins. This Rex build has no `rex send --submit`, so it sends the text and then Enter.
 2. Ticks the line (`- [ ]` → `- [x]`) by rewriting that one byte in place, so a line an orchestrator appends
-   at the same moment is never lost.
+   at the same moment is never lost, and deletes the item's `questions/<id>.json` so the pane never offers its
+   stale choices again.
 3. Echoes the answer into the session's `main-thread` pane, so main-thread knows the item has been handled.
 
 When the send fails, or the owner has no session with a `◆ orchestrator` tab (owners of retired orchestrators,
@@ -49,6 +50,9 @@ absent or false is a single choice. Without a sidecar the line itself is parsed:
 `Answer E or F.` also understood. An option that says "recommended", "best guess" or "lean" is starred, and a
 sentence after the last option becomes a note. A line that says `Pick any` or `'all'`/`'both'` … `'none'` is
 multi-select. A line it can't split still gets the "other…" row.
+
+A trailing ` · @<YYYY-MM-DDTHH:MM>` (written by `rexrun ask`) is the date the item was asked: it stays in the file
+and is left out of the ask, the options and the display.
 
 ## Tests
 

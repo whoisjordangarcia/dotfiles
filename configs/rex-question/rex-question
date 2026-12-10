@@ -20,6 +20,7 @@ HOME = Path(os.environ.get("REX_MAIN_DIR") or Path.home() / ".rex-main").expandu
 TICKET_RE = re.compile(r"^([A-Z][A-Z0-9]{1,9}-\d{1,6})\b")
 PR_RE = re.compile(r"\(PRs? #\d+[^)]*\)|PRs? #\d+|#\d{3,6}\b")
 LINE_RE = re.compile(r"^- \[ \] (\S+) · (\S+) · (.*)$")
+DATE_RE = re.compile(r"^(.*) · @(\d{4}-\d\d-\d\dT\d\d:\d\d)$")
 RECOMMEND_RE = re.compile(r"recommend|best guess|\blean\b", re.I)
 MULTI_RE = re.compile(r"\bpick any\b|'(?:all|both)'[^.]*'none'", re.I)
 
@@ -36,9 +37,10 @@ class Item:
     options: list = field(default_factory=list)  # [{"key", "text", "recommended"}]
     note: str = ""
     multi: bool = False
+    date: str = ""
 
     def as_dict(self):
-        return {k: getattr(self, k) for k in ("id", "owner", "ticket", "title", "pr", "ask", "options", "note", "multi")}
+        return {k: getattr(self, k) for k in ("id", "owner", "ticket", "title", "pr", "ask", "options", "note", "multi", "date")}
 
 
 def session_slug(label):
@@ -103,7 +105,11 @@ def parse_item(line):
     m = LINE_RE.match(line.rstrip("\n"))
     if not m:
         return None
-    it = Item(id=m.group(1), owner=m.group(2), text=m.group(3).strip())
+    text, dm = m.group(3).strip(), None
+    dm = DATE_RE.match(text)
+    if dm:
+        text = dm.group(1).strip()
+    it = Item(id=m.group(1), owner=m.group(2), text=text, date=dm.group(2) if dm else "")
     text = it.text
     if " — " in text:
         head, body = text.split(" — ", 1)
@@ -297,6 +303,10 @@ def deliver(it, answer, main_block=None, dry_run=False):
     if not ok:
         return False, f"send to orchestrator failed: {err or 'rex send error'}"
     tick(it.id)
+    try:
+        (HOME / "questions" / f"{it.id}.json").unlink()
+    except OSError:
+        pass
     if lead:
         send_line(sid, lead, f"[rex-question] {msg} (sent to ◆ orchestrator, inbox line ticked; nothing to relay)")
     return True, msg
