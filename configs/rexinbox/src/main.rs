@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::env;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -841,6 +841,10 @@ fn main() -> std::io::Result<()> {
         println!("rexinbox priority add|rm <TICKET|window id|here>   mark ▲ Priority and move that tab now");
         println!("rexinbox priority ls");
         return Ok(());
+    }
+    if env::var("REX_BLOCK").is_ok_and(|b| !b.is_empty()) {
+        let _ = Command::new("rex").args(["block", "rename", "rexinbox"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     }
     let mut term = ratatui::init();
     execute!(std::io::stdout(), EnableMouseCapture)?;

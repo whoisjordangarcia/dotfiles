@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -120,6 +121,11 @@ def fmt_age(secs):
         return f"{h}h{m:02d}"
     d, h = divmod(h, 24)
     return f"{d}d{h:02d}h"
+
+
+def short_age(secs):
+    m = int(secs // 60)
+    return f"{m}m" if m < 60 else f"{m // 60}h" if m < 1440 else f"{m // 1440}d"
 
 
 def fmt_cost(v):
@@ -430,6 +436,8 @@ def transcripts(sid, cwd):
 
 SCAN_CACHE = CACHE / "scan.json"
 _scan_cache = None
+# Part of each cached file's signature, so a price-table edit reprices transcripts that haven't grown.
+PRICE_TAG = repr((ai_stats.PRICES, ai_stats.LONG_CONTEXT, "models")) if ai_stats else ""
 
 
 def scan_cache():
@@ -451,38 +459,120 @@ def save_scan_cache(paths_in_use):
     os.replace(tmp, SCAN_CACHE)
 
 
-def usage_of(sid, cwd, used):
-    """(cost_usd, first_ts, last_ts, skills) across the session's transcript and its subagents.
+def file_usage(p, used):
+    """Cached scan of one transcript: cost, first/last timestamp, skills, models. Keyed by mtime, size and
+    price table, so a refresh only rescans files that grew or were repriced."""
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    cache = scan_cache()
+    sig, key = [st.st_mtime_ns, st.st_size, PRICE_TAG], str(p)
+    used.add(key)
+    entry = cache.setdefault(key, {})
+    if entry.get("sig") != sig:
+        try:
+            usage, _lines, sk, *_ = ai_stats.scan_file(p)
+        except Exception:
+            return None
+        uniq = {u.key: u for u in usage}.values()
+        entry.update(sig=sig, cost=sum(u.cost for u in uniq), first=min((u.ts for u in uniq), default=None),
+                     last=max((u.ts for u in uniq), default=None), skills=sorted({s.name for s in sk}),
+                     models=sorted({u.model for u in uniq}))
+    return entry
 
-    Costs come from ai_stats (its price table and cache-write rules); each file's total is cached by
-    mtime and size, so a refresh only rescans transcripts that grew."""
+
+def usage_of(sid, cwd, used):
+    """(cost_usd, first_ts, last_ts, skills) across the session's transcript and its subagents."""
     if ai_stats is None:
         return 0.0, None, None, set()
-    cache = scan_cache()
     cost, first, last, skills = 0.0, None, None, set()
     for p in transcripts(sid, cwd):
-        try:
-            st = p.stat()
-        except OSError:
+        hit = file_usage(p, used)
+        if not hit:
             continue
-        sig, key = [st.st_mtime_ns, st.st_size], str(p)
-        used.add(key)
-        hit = cache.get(key)
-        if not hit or hit["sig"] != sig:
-            try:
-                usage, _lines, sk, *_ = ai_stats.scan_file(p)
-            except Exception:
-                continue
-            uniq = {u.key: u for u in usage}.values()
-            hit = {"sig": sig, "cost": sum(u.cost for u in uniq), "first": min((u.ts for u in uniq), default=None),
-                   "last": max((u.ts for u in uniq), default=None), "skills": sorted({s.name for s in sk})}
-            cache[key] = hit
         cost += hit["cost"]
         if hit["first"] is not None:
             first = hit["first"] if first is None else min(first, hit["first"])
             last = hit["last"] if last is None else max(last, hit["last"])
         skills |= set(hit["skills"])
     return cost, first, last, skills
+
+
+def session_cost(main, used):
+    """Cost of one session: its transcript plus its subagent transcripts."""
+    files = [main, *sorted((main.parent / main.stem / "subagents").glob("*.jsonl"))]
+    return sum(h["cost"] for p in files if (h := file_usage(p, used)))
+
+
+BRANCH_RE = re.compile(rb'"gitBranch":"([^"]*)"')
+BRANCH_CHUNKS, BRANCH_CHUNK = 16, 16 * 1024
+
+
+def sampled(f, size):
+    """The file's bytes, or 16 evenly spaced 16 KB chunks of it: long sessions cross many branches, so the
+    first lines alone name the wrong one, and reading every transcript whole costs minutes."""
+    if size <= BRANCH_CHUNKS * BRANCH_CHUNK:
+        return [f.read()]
+    out = []
+    for i in range(BRANCH_CHUNKS):
+        f.seek(i * (size - BRANCH_CHUNK) // (BRANCH_CHUNKS - 1))
+        out.append(f.read(BRANCH_CHUNK))
+    return out
+
+
+def file_branch(p, used):
+    """The git branch most of a transcript's records name (sampled); cached by mtime and size."""
+    try:
+        st = p.stat()
+    except OSError:
+        return ""
+    sig, key = [st.st_mtime_ns, st.st_size, BRANCH_CHUNKS], str(p)
+    used.add(key)
+    entry = scan_cache().setdefault(key, {})
+    if entry.get("bsig") != sig:
+        try:
+            with open(p, "rb") as f:
+                seen = Counter(b for chunk in sampled(f, st.st_size) for b in BRANCH_RE.findall(chunk))
+        except OSError:
+            return ""
+        entry.update(bsig=sig, branch=seen.most_common(1)[0][0].decode("utf-8", "replace") if seen else "")
+    return entry["branch"]
+
+
+def ticket_transcripts(ids, used):
+    """{ticket id: [main transcripts]} for sessions whose project-dir slug (the worktree) or recorded
+    git branch names the ticket, whether or not a tab is open."""
+    found = {}
+    keys = {i.split("-")[0] for i in ids}
+    try:
+        dirs = [d for d in PROJECTS.iterdir() if d.is_dir()]
+    except OSError:
+        return found
+    for d in dirs:
+        by_dir = [t for t in tickets_in(d.name, keys) if t in ids]
+        for f in d.glob("*.jsonl"):
+            for tid in by_dir or [t for t in tickets_in(file_branch(f, used), keys) if t in ids]:
+                found.setdefault(tid, []).append(f)
+    return found
+
+
+def model_warning(used):
+    """'⚠ priced by fallback: …' / '⚠ unpriced: …' for models in the transcripts scanned this refresh."""
+    if ai_stats is None:
+        return ""
+    cache, kinds = scan_cache(), {"fallback": set(), "none": set()}
+    for key in used:
+        for model in cache.get(key, {}).get("models", ()):
+            kind = ai_stats.price_kind(model)
+            if kind in kinds:
+                kinds[kind].add(re.sub(r"-\d{8}$", "", model))
+    parts = []
+    for kind, label in (("fallback", "priced by fallback"), ("none", "unpriced")):
+        names = sorted(kinds[kind])
+        if names:
+            parts.append(f"⚠ {label}: {', '.join(names[:2])}" + (f" +{len(names) - 2}" if len(names) > 2 else ""))
+    return "  ".join(parts)
 
 
 def git_head_time(cwd):
@@ -614,12 +704,17 @@ def load_claims():
     return claims
 
 
+def run_text(slug, run_cost):
+    cost = run_cost.get(slug)
+    return " · ".join(x for x in (run_status(slug), f"~${cost:,.0f}" if cost else "") if x)
+
+
 def run_status(slug):
     lines = [l.strip() for l in read_lines(HOME / "runs" / slug / "status.md") if l.strip()]
     return lines[0] if lines else ""
 
 
-def gather(tickets):
+def gather(tickets, deep=False):
     keys = {t["id"].split("-")[0] for t in tickets}
     claims = load_claims()
     inbox = [l for l in read_lines(HOME / "inbox.md") if l.startswith("- [ ]")]
@@ -734,7 +829,6 @@ def gather(tickets):
         s.prs = [p for tid in s.tickets for p in (ticket_by_id.get(tid) or {}).get("prs", [])]
         s.stage = stage_of(s)
 
-    save_scan_cache(used)
     pr_details, pr_error = fetch_prs([u for t in tickets for u in (t.get("pr_urls") or {}).values()])
 
     def pick_pr(t):
@@ -743,6 +837,16 @@ def gather(tickets):
         rank = {"open": 0, "draft": 1, "merged": 2, "closed": 3}
         cands.sort(key=lambda c: (rank.get((c[1] or {}).get("state"), 1), -int(c[0])))
         return cands[0] if cands else None
+
+    on_disk = ticket_transcripts({t["id"] for t in tickets}, used) if deep and ai_stats else {}
+    run_cost = {}
+    for s in out_sessions:
+        if s.orch:
+            run_cost[s.orch] = run_cost.get(s.orch, 0.0) + s.cost
+
+    def lifetime_cost(tid, known):
+        mains = {m for s in known if (m := next(iter(transcripts(s.sid, s.cwd)), None))} | set(on_disk.get(tid, ()))
+        return sum(session_cost(m, used) for m in mains)
 
     rows = []
     for t in tickets:
@@ -762,11 +866,11 @@ def gather(tickets):
         needles = [tid.lower(), *(f"#{p}" for p, _ in prs)]
         rows.append({
             "ticket": t, "tabs": matched, "closed": closed, "prs": prs, "orch": orch, "pr": pick_pr(t),
-            "run": run_status(orch) if orch else "",
+            "run": run_text(orch, run_cost) if orch else "",
             "inbox": sum(any(n in l.lower() for n in needles) for l in inbox),
             "stage": next((s.stage for s in sess if s.stage), "") or next((s.stage for s in closed if s.stage), ""),
             "age": max((time.time() - s.started for s in sess if s.started), default=None),
-            "cost": sum(s.cost for s in sess),
+            "cost": lifetime_cost(tid, [*sess, *closed]),
         })
     order = {"started": 0, "unstarted": 1, "triage": 2, "backlog": 3}
     rows.sort(key=lambda r: (not r["tabs"], not r["closed"], order.get(r["ticket"]["type"], 9),
@@ -775,7 +879,9 @@ def gather(tickets):
     main_block = os.environ.get("REX_MAIN_BLOCK") or os.environ.get("REX_TOP_MAIN_BLOCK") \
         or (max(set(mains), key=mains.count) if mains else None)
     pr_by_ticket = {r["ticket"]["id"]: (r["pr"] or (None, None))[1] for r in rows}
-    return {"main_block": main_block, "pr_by_ticket": pr_by_ticket, "pr_error": pr_error, "claims": claims,
+    model_note = model_warning(used)
+    save_scan_cache(used)
+    return {"model_note": model_note, "run_cost": run_cost, "main_block": main_block, "pr_by_ticket": pr_by_ticket, "pr_error": pr_error, "claims": claims,
             "live": live, "block_tab": block_tab,
             "tickets": rows, "tabs": tabs, "closed": [s for s in out_sessions if not s.live],
             "ticket_by_id": ticket_by_id, "inbox": len(inbox), "inbox_lines": inbox, "keys": keys}
@@ -1494,9 +1600,101 @@ def dedupe(inbox_items, others, keys=None):
     return out
 
 
+INBOX_AT_RE = re.compile(r" · @(\d{4}-\d\d-\d\dT\d\d:\d\d)$")
+STALE_HOURS = float(os.environ.get("REXINBOX_STALE_HOURS", "6"))
+RUN_DONE = ("done", "handed off")
+STATUS_AT_RE = re.compile(r"· (\d{4}-\d\d-\d\dT\d\d:\d\d)")
+
+
+def local_ts(text):
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M").timestamp()
+    except ValueError:
+        return None
+
+
 def parse_inbox(lines):
-    """[(id, slug, action)] for the open `- [ ] <id> · <slug> · <action>` lines."""
-    return [m.groups() for line in lines if (m := INBOX_RE.match(line.strip()))]
+    """[(id, slug, action)] for the open `- [ ] <id> · <slug> · <action>[ · @<local ISO minute>]` lines."""
+    return [(i, slug, INBOX_AT_RE.sub("", action)) for line in lines if (m := INBOX_RE.match(line.strip()))
+            for i, slug, action in [m.groups()]]
+
+
+def inbox_dates(lines):
+    """{item id: epoch seconds} for the open lines that carry a trailing `· @<local ISO minute>`."""
+    out = {}
+    for line in lines:
+        if (m := INBOX_RE.match(line.strip())) and (at := INBOX_AT_RE.search(m.group(3))) and (ts := local_ts(at.group(1))):
+            out[m.group(1)] = ts
+    return out
+
+
+def sort_inbox(items, dates):
+    """Oldest first; undated lines are the old backlog and come before any dated one."""
+    return sorted(items, key=lambda it: dates.get(it["id"], 0))
+
+
+TERMINAL_TYPES = {"completed", "canceled"}
+STATE_CACHE = CACHE / "ticket-states.json"
+
+
+def ended_tickets(ids, tickets):
+    """Ids among `ids` whose Linear state is completed or canceled. Tickets outside the assigned list are
+    looked up in one query and cached (a finished state for good, others for REXINBOX_LINEAR_REFRESH)."""
+    known = {t["id"]: t["type"] for t in tickets}
+    try:
+        cache = json.loads(STATE_CACHE.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    now = time.time()
+    fresh = lambda e: e[0] in TERMINAL_TYPES or now - e[1] < LINEAR_REFRESH
+    missing = sorted(i for i in ids if i not in known and not (i in cache and fresh(cache[i])))
+    if missing and (key := linear_key()):
+        query = "query { " + " ".join(f'a{n}: issue(id: "{i}") {{ state {{ type }} }}' for n, i in enumerate(missing)) + " }"
+        try:
+            req = urllib.request.Request("https://api.linear.app/graphql", json.dumps({"query": query}).encode(),
+                                         {"Authorization": key, "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                data = json.load(r).get("data") or {}
+            for n, i in enumerate(missing):
+                if data.get(f"a{n}"):
+                    cache[i] = [data[f"a{n}"]["state"]["type"], now]
+            CACHE.mkdir(parents=True, exist_ok=True)
+            tmp = STATE_CACHE.with_name(f".states.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(cache))
+            os.replace(tmp, STATE_CACHE)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return {i for i in ids if (known.get(i) or (cache.get(i) or [""])[0]) in TERMINAL_TYPES}
+
+
+def stale_runs(now=None):
+    """Needs-you items for runs whose status.md is missing or empty, or still in flight but untouched for
+    REXINBOX_STALE_HOURS. The first line may start `<phase> · <local ISO minute>`; else the file's mtime."""
+    now = now or time.time()
+    items = []
+    try:
+        slugs = sorted(d.name for d in (HOME / "runs").iterdir() if d.is_dir())
+    except OSError:
+        return items
+    for slug in slugs:
+        path = HOME / "runs" / slug / "status.md"
+        first = next((l.strip() for l in read_lines(path) if l.strip()), "")
+        if not first:
+            text = "no status"
+        elif first.lower().startswith(RUN_DONE):
+            continue
+        else:
+            at = local_ts(m.group(1)) if (m := STATUS_AT_RE.search(first)) else None
+            try:
+                at = at or path.stat().st_mtime
+            except OSError:
+                continue
+            hours = (now - at) / 3600
+            if hours < STALE_HOURS:
+                continue
+            text = f"status unchanged {int(hours)}h" if hours < 48 else f"status unchanged {int(hours // 24)}d"
+        items.append({"source": "run", "id": slug, "reply": None, "text": f"run {slug}: {text}", "ticket": None})
+    return items
 
 
 def map_inbox(items, tabs, main_block=None, keys=None):
@@ -1556,6 +1754,8 @@ def needs_rows(items, tabs, main_tab, rank, ticket_by_id=None, pr_of=None, keys=
                 context = span(tid, "bold") + span(f"  {t['title']}") + (span(f"  #{pr}", "dim") if pr else [])
             else:
                 context = span(item_tab.label if item_tab and item_tab.label else short_label(tab.session_label) if tab else "main", "dim")
+            if it.get("age") is not None:
+                context += span(f"  {short_age(max(it['age'], 0))}", "dim")
             source = "+".join([it["source"], *it.get("also", [])])
             question = expand_jargon(it["text"], (t or {}).get("ac") or ())
             jump = action_focus(item_tab) if it["source"] == "picker" and item_tab else (action_focus(go) if go else None)
@@ -1625,11 +1825,12 @@ def ticket_group_rank(state, ticket):
 
 def snapshot(force_linear=False):
     tickets, err = cached_linear(force_linear)
-    d = gather(tickets)
+    d = gather(tickets, deep=True)
     now = time.time()
     by_id = d["ticket_by_id"]
 
     cfg = load_config()
+    orch = lambda slug: orch_cell(slug, f"~${d['run_cost'][slug]:,.0f}" if d["run_cost"].get(slug) else "")
     marks = set(cfg["priority"])
     titles = [t["title"] for t in tickets]
     main_win = main_window(d["tabs"], d["main_block"])
@@ -1653,7 +1854,7 @@ def snapshot(force_linear=False):
         return {"cells": [span(tk["id"], "bold"), span(tk["title"]), [], span(short_status(tk["state"]), STATE_STYLE.get(tk["type"], "")) if show_status else [],
                           where, span(short_stage(r["stage"])), pr_cell(pr[0], pr[1]) if pr else [],
                           span(f"● {r['inbox']}" if r["inbox"] else "", "yellow"),
-                          orch_cell(r["orch"]), span(fmt_age(r["age"]), "dim"), span(fmt_cost(r["cost"]), "dim")],
+                          orch(r["orch"]), span(fmt_age(r["age"]), "dim"), span(fmt_cost(r["cost"]), "dim")],
                 "action": act, "chips": tk.get("labels") or [], "mark": tk["id"], "pin": tk["id"], "group": group,
                 "detail": f"{tk['id']} · {tk['state']}" + (f" · {r['stage']}" if r["stage"] else ""),
                 "new": tk["id"], "new_prompt": new_prompt(tk, group if group != PRIORITY else tk["state"], pr[0] if pr else None)}
@@ -1695,12 +1896,12 @@ def snapshot(force_linear=False):
         started = [c.started for c in tab.claude if c.started]
         nt.append(({"cells": [span("⌀", "dim"), span("● ", "green") + span(tab.label), [], [], [],
                                span(short_stage(next((c.stage for c in tab.claude if c.stage), ""))), [], [],
-                               orch_cell(tab.orch), span(fmt_age(now - min(started)) if started else "", "dim"),
+                               orch(tab.orch), span(fmt_age(now - min(started)) if started else "", "dim"),
                                span(fmt_cost(sum(c.cost for c in tab.claude)), "dim")],
                     "action": action_focus(tab), "mark": tab.window_id, "group": NO_TICKET}, True))
     for c in loose_closed:
         nt.append(({"cells": [span("⌀", "dim"), span(closed_name(c, by_id, d["claims"], titles)), [], [],
-                               span("↻ ", "cyan") + span(c.last_state or "closed", "dim"), span(c.stage), [], [], orch_cell(c.orch),
+                               span("↻ ", "cyan") + span(c.last_state or "closed", "dim"), span(c.stage), [], [], orch(c.orch),
                                span(fmt_age((c.ended or now) - c.started) if c.started else "", "dim"),
                                span(fmt_cost(c.cost), "dim")],
                     "action": {"kind": "resume", "args": [c.sid]}, "dismiss": c.sid, "group": NO_TICKET}, True))
@@ -1749,7 +1950,7 @@ def snapshot(force_linear=False):
             t = by_id.get(tid)
             srows.append({"cells": [[], name, span(f"● {badge[tab.window_id]}" if badge.get(tab.window_id) else "", "yellow"),
                                     span(tid), span(short_status(t["state"]), STATE_STYLE.get(t["type"], "")) if t else [],
-                                    orch_cell(tab.orch),
+                                    orch(tab.orch),
                                     span(short_stage(next((c.stage for c in tab.claude if c.stage), ""))),
                                     span(fmt_age(now - min(started)) if started else "", "dim"),
                                     span(fmt_cost(sum(c.cost for c in tab.claude)), "dim"), []],
@@ -1758,10 +1959,21 @@ def snapshot(force_linear=False):
 
     pr_of = {r["ticket"]["id"]: r["pr"][0] for r in d["tickets"] if r["pr"]}
     ticket_tab = lambda key: next((t for t in d["tabs"] if t.window_id and t.own_tickets == [key.upper()]), None)
-    inbox_items = [{"source": "inbox", "id": i, "reply": i, "text": a, "tab": where.get(i)} for i, _, a in items]
-    others = rexorch_items() + picker_items(d["live"], d["block_tab"])
+    dates = inbox_dates(d["inbox_lines"])
+    ended = ended_tickets({t for _, _, a in items for t in tickets_in(a, d["keys"])}, tickets)
+    inbox_items = []
+    for i, _, a in items:
+        ids = tickets_in(a, d["keys"])
+        if ids and all(t in ended for t in ids):
+            continue
+        inbox_items.append({"source": "inbox", "id": i, "reply": i, "text": a, "tab": where.get(i),
+                            "age": now - dates[i] if i in dates else None})
+    inbox_items = sort_inbox(inbox_items, dates)
+    others = rexorch_items() + picker_items(d["live"], d["block_tab"]) + stale_runs(now)
     for it in others:
         it["tab"] = d["block_tab"].get(it.get("block") or "") or (ticket_tab(it["ticket"]) if it.get("ticket") else None)
+        if it["source"] == "run":
+            it["tab"] = next((t for t in d["tabs"] if t.role == "orchestrator" and t.run == it["id"]), None)
     needs = dedupe(inbox_items, others, d["keys"])
     nrows = needs_rows(needs, d["tabs"], main_tab, rank, by_id, pr_of, d["keys"])
 
@@ -1772,23 +1984,24 @@ def snapshot(force_linear=False):
         tid = c.tickets[0] if c.tickets else ""
         t = by_id.get(tid)
         srows.append({"cells": [[], span("  ↻ ", "cyan") + span(closed_name(c, by_id, d["claims"], titles)), [], span(tid),
-                                span(short_status(t["state"]), STATE_STYLE.get(t["type"], "")) if t else [], orch_cell(c.orch), span(c.stage),
+                                span(short_status(t["state"]), STATE_STYLE.get(t["type"], "")) if t else [], orch(c.orch), span(c.stage),
                                 span(fmt_age((c.ended or now) - c.started) if c.started else "", "dim"),
                                 span(fmt_cost(c.cost), "dim"), span(c.last_state, "dim")],
                       "action": {"kind": "resume", "args": [c.sid]}, "dismiss": c.sid})
 
     live = sum(1 for tab in d["tabs"] if tab.claude)
     return {
-        "summary": f"{len(d['tickets'])} tickets  ·  {live} live sessions  ·  {len(closed)} resumable  ·  {d['inbox']} in inbox",
+        "summary": f"{len(d['tickets'])} tickets  ·  {live} live sessions  ·  {len(closed)} resumable  ·  {d['inbox']} in inbox"
+                   + (f"  ·  {d['model_note']}" if d["model_note"] else ""),
         "error": err or d["pr_error"],
         "hint": hint,
         "views": [
             # [name, width (0 = takes the rest), priority (higher drops first when the pane is narrow)]
             {"name": "Tickets", "chip_col": 2, "columns": [["Ticket", 9, 0], ["Title", 40, 0], ["Labels", 26, 1], ["St", 6, 1], ["Rex tab", 24, 1],
-                                            ["Stage", 16, 2], ["PR", 19, 1], ["Inbox", 3, 2], ["Orchestrator", 16, 4],
+                                            ["Stage", 16, 2], ["PR", 19, 1], ["Inbox", 3, 2], ["Orchestrator", 20, 4],
                                             ["Age", 6, 5], ["Cost est.", 9, 5]], "rows": trows},
             {"name": "Sessions", "columns": [["Session", 3, 0], ["Tab", 30, 0], ["Q", 4, 0], ["Ticket", 11, 1], ["St", 6, 3],
-                                             ["Orchestrator", 20, 2], ["Stage", 16, 2], ["Age", 6, 4],
+                                             ["Orchestrator", 24, 2], ["Stage", 16, 2], ["Age", 6, 4],
                                              ["Cost est.", 9, 4], ["Note", 0, 5]], "rows": srows},
             {"name": f"Needs you ({len(needs)})", "flex_max": 1000,
              "columns": [["Src", 13, 1], ["Item", 18, 0], ["Question", 0, 0]], "rows": nrows},

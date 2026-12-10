@@ -545,6 +545,118 @@ EOF
 )
 check "idle_shell: zsh under login and /bin/zsh are idle; node and claude are not" "True True False False" "$out"
 
+# --- session cost: rexinbox and the ticket cost analysis both price through ai_stats.cost_usd ---------------
+mkdir -p "$T/co/home/.claude/projects/-w/s1/subagents"
+cat >"$T/co/home/.claude/projects/-w/s1.jsonl" <<'EOF'
+{"timestamp":"2026-12-01T10:00:00Z","sessionId":"s1","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":2000,"cache_creation_input_tokens":10000,"cache_creation":{"ephemeral_1h_input_tokens":4000},"cache_read_input_tokens":100000}}}
+{"timestamp":"2026-12-01T10:00:01Z","sessionId":"s1","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":2000,"cache_creation_input_tokens":10000,"cache_creation":{"ephemeral_1h_input_tokens":4000},"cache_read_input_tokens":100000}}}
+EOF
+cat >"$T/co/home/.claude/projects/-w/s1/subagents/agent-a.jsonl" <<'EOF'
+{"timestamp":"2026-12-01T10:05:00Z","sessionId":"s1","requestId":"r2","message":{"id":"m2","model":"claude-sonnet-5-5","usage":{"input_tokens":0,"output_tokens":1000,"cache_read_input_tokens":1000000}}}
+EOF
+out=$(HOME="$T/co/home" XDG_CACHE_HOME="$T/co/xdg" python3 - "$HERE/rexinbox-data" <<'EOF'
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("rexinbox_data", sys.argv[1])
+spec = importlib.util.spec_from_loader("rexinbox_data", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+used = set()
+print(f"{m.usage_of('s1', '/w', used)[0]:.6f}")
+for hit in m.scan_cache().values():
+    hit["sig"][2], hit["cost"] = "an older price table", 999.0
+print(f"{m.usage_of('s1', '/w', used)[0]:.6f}")
+print(m.ai_stats.cost_usd("claude-haiku-5-5", {"input_tokens": 200_000}), m.ai_stats.cost_usd("claude-haiku-5-5", {"input_tokens": 100_000}))
+EOF
+)
+# Opus 5.5 $4/$20, read $0.20: 1000*4 + 2000*20 + 6000*4*1.25 + 4000*4*2 + 100000*0.2 = $0.126 (the repeated
+# streaming line counts once); Sonnet 5.5 subagent $10 out, read $0.10: 1000*10 + 1e6*0.1 = $0.110.
+check "session cost: Opus 5.5 + Sonnet 5.5 subagent priced from the claude-api table" "0.236000" "$(sed -n 1p <<<"$out")"
+check "session cost: a price-table change reprices cached transcripts" "0.236000" "$(sed -n 2p <<<"$out")"
+check "session cost: Haiku 5.5 bills long-context rates above 100K prompt tokens" "0.1 0.01" "$(sed -n 3p <<<"$out")"
+
+# --- lifetime ticket cost, model pricing warning, stale runs, dated inbox --------------------------------
+usage_line() { printf '{"timestamp":"2026-12-01T10:00:00Z","sessionId":"%s","requestId":"%s","gitBranch":"%s","message":{"id":"%s","model":"%s","usage":{"input_tokens":1000000,"output_tokens":0}}}\n' "$1" "$1" "$2" "$1" "$3"; }
+lc="$T/lc/home/.claude/projects"
+mkdir -p "$lc/-w-nes-9-foo" "$lc/-w-nes-99-other" "$lc/-w/sB/subagents" "$lc/-w"
+usage_line sA main claude-opus-5-5 >"$lc/-w-nes-9-foo/sA.jsonl"
+usage_line sD main claude-opus-5-5 >"$lc/-w-nes-99-other/sD.jsonl"
+{ usage_line sB jordan/NES-9-bar claude-opus-5-5; usage_line sB2 jordan/NES-9-bar claude-opus-5-5; } >"$lc/-w/sB.jsonl"
+usage_line sBa jordan/NES-9-bar claude-sonnet-5-5 >"$lc/-w/sB/subagents/agent-a.jsonl"
+usage_line sC release/2.57.0 claude-opus-6 >"$lc/-w/sC.jsonl"
+usage_line sE release/2.57.0 claude-x >"$lc/-w/sE.jsonl"
+out=$(HOME="$T/lc/home" XDG_CACHE_HOME="$T/lc/xdg" python3 - "$HERE/rexinbox-data" <<'EOF'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("rexinbox_data", sys.argv[1])
+spec = importlib.util.spec_from_loader("rexinbox_data", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+used = set()
+found = m.ticket_transcripts({"NES-9"}, used)
+print(sorted(p.stem for p in found["NES-9"]))
+print(f"{sum(m.session_cost(p, used) for p in found['NES-9']):.4f}")
+m.usage_of("sC", "/nowhere", used); m.usage_of("sE", "/nowhere", used)
+print(m.model_warning(used))
+m.save_scan_cache(used)
+m._scan_cache = None
+print(next(v["branch"] for k, v in m.scan_cache().items() if k.endswith("/sB.jsonl")))
+print(m.run_text("r", {"r": 12.4}), "|", m.run_text("q", {"q": 3}))
+EOF
+)
+# NES-9: sA from its worktree dir ($4 at Opus 5.5), sB by branch (two requests, $8) and its Sonnet 5.5 subagent
+# ($2) = $14. NES-99 must not match NES-9; sC and sE are on another branch.
+check "ticket transcripts: slug and recorded branch match the ticket id exactly, once each" "['sA', 'sB']" "$(sed -n 1p <<<"$out")"
+check "lifetime cost: main transcript plus subagents, closed or never in a tab" "14.0000" "$(sed -n 2p <<<"$out")"
+check "model warning: family fallback and unpriced models are named" "⚠ priced by fallback: claude-opus-6  ⚠ unpriced: claude-x" "$(sed -n 3p <<<"$out")"
+check "the branch is cached with the transcript" "jordan/NES-9-bar" "$(sed -n 4p <<<"$out")"
+check "run cost is appended to the run status" "~\$12 | ~\$3" "$(sed -n 5p <<<"$out")"
+
+sr="$T/sr"
+mkdir -p "$sr/runs/none" "$sr/runs/empty" "$sr/runs/old" "$sr/runs/fresh" "$sr/runs/done" "$sr/runs/stamped" "$sr/runs/handoff"
+: >"$sr/runs/empty/status.md"
+echo "running · doing it" >"$sr/runs/old/status.md"
+echo "running · doing it" >"$sr/runs/fresh/status.md"
+echo "done" >"$sr/runs/done/status.md"
+echo "handed off → lead" >"$sr/runs/handoff/status.md"
+echo "running · 2026-12-09T08:00" >"$sr/runs/stamped/status.md"
+touch -t 202612081000 "$sr/runs/old/status.md"
+touch -t 202612100800 "$sr/runs/fresh/status.md" "$sr/runs/stamped/status.md"
+out=$(REXINBOX_HOME="$sr" XDG_CACHE_HOME="$T/sr/xdg" REXINBOX_LINEAR_ENV_FILE="$T/none" LINEAR_API_KEY= python3 - "$HERE/rexinbox-data" <<'EOF'
+import importlib.machinery, importlib.util, json, sys, time
+loader = importlib.machinery.SourceFileLoader("rexinbox_data", sys.argv[1])
+spec = importlib.util.spec_from_loader("rexinbox_data", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+now = time.mktime(time.strptime("2026-12-10 09:00", "%Y-%m-%d %H:%M"))
+for it in m.stale_runs(now):
+    print(it["source"], it["id"], it["text"])
+lines = ["- [ ] a-1 · s · NES-1 old backlog line",
+         "- [ ] a-2 · s · NES-2 recent · @2026-12-10T06:00",
+         "- [ ] a-3 · s · NES-3 older · @2026-12-07T09:00",
+         "- [ ] a-4 · s · NES-4 shipped already · @2026-12-09T09:00",
+         "- [x] a-5 · s · NES-5 closed"]
+print(m.parse_inbox(lines))
+dates = m.inbox_dates(lines)
+print([round((now - dates[k]) / 3600) for k in ("a-2", "a-3")])
+items = [{"id": i} for i in ("a-2", "a-3", "a-1", "a-4")]
+print([it["id"] for it in m.sort_inbox(items, dates)])
+m.CACHE.mkdir(parents=True, exist_ok=True)
+(m.CACHE / "ticket-states.json").write_text(json.dumps({"NES-4": ["completed", 0], "NES-2": ["started", time.time()]}))
+print(sorted(m.ended_tickets({"NES-2", "NES-4", "NES-1"}, [{"id": "NES-1", "type": "canceled"}])))
+rows = m.needs_rows([{"source": "inbox", "id": "a-3", "reply": "a-3", "text": "NES-3 older", "age": 3 * 86400, "tab": None},
+                     {"source": "run", "id": "old", "reply": None, "text": "run old: no status", "tab": None}],
+                    [], m.Tab("s:1", "main", "w:1", "main", []), lambda s: (0,), {}, {}, {"NES"})
+print(json.dumps(rows[1]["cells"][2]).count("3d"), rows[2]["cells"][0])
+EOF
+)
+check "stale runs: no status, unchanged for hours (mtime or the status line's own time); done, handed off and fresh ones are left out" \
+	"run empty run empty: no status
+run none run none: no status
+run old run old: status unchanged 47h
+run stamped run stamped: status unchanged 25h" "$(sed -n 1,4p <<<"$out")"
+check "inbox: the trailing @time is parsed off the displayed text" \
+	"[('a-1', 's', 'NES-1 old backlog line'), ('a-2', 's', 'NES-2 recent'), ('a-3', 's', 'NES-3 older'), ('a-4', 's', 'NES-4 shipped already')]" "$(sed -n 5p <<<"$out")"
+check "inbox: age is time since the @time" "[3, 72]" "$(sed -n 6p <<<"$out")"
+check "inbox: undated lines first, then oldest to newest" "['a-1', 'a-3', 'a-4', 'a-2']" "$(sed -n 7p <<<"$out")"
+check "inbox: completed or canceled tickets are found (a fresh in-flight one is not)" "['NES-1', 'NES-4']" "$(sed -n 8p <<<"$out")"
+check "needs you: an item's age is shown in its context line; a stale run is a run row" "1 [['run', 'dim']]" "$(sed -n 9p <<<"$out")"
+
 if command -v cargo >/dev/null; then
 	if cargo test --quiet --manifest-path "$HERE/Cargo.toml" >"$T/cargo.log" 2>&1; then
 		check "rust: column fitting" ok ok

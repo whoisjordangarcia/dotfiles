@@ -23,16 +23,27 @@ dependencies. The binary finds it through the path it was built from; `REXINBOX_
 | Stage | The skill stage adapter (below), for example `review R13 not ready` or `PR open · R27 ready` |
 | PR | Linear's GitHub attachment and its status (open PRs before merged ones), else `PR #n` in a session label or `claims.md` |
 | Inbox | Open `- [ ]` lines in `~/.rex-main/inbox.md` that mention the ticket or its PR |
-| Orchestrator | `claims.md` owner of the ticket, else the tab's orchestrator, with the first line of `runs/<slug>/status.md` |
-| Age, Cost est. | The live Claude sessions on it: time since they started, and API-equivalent cost |
+| Orchestrator | `claims.md` owner of the ticket, else the tab's orchestrator, then `~$N`: the cost of that whole run (its orchestrator and workers, from `REX_MAIN_RUN`) |
+| Age | Time since the live Claude sessions on it started |
+| Cost est. | Lifetime API-equivalent cost of the ticket (below), not just the open tabs |
 
 Tickets with a live tab come first, then resumable ones, then the rest by workflow state. A **No ticket** group at the end lists Claude tabs and closed sessions with no Linear ticket (not main or the `◆` orchestrators).
 
 **Sessions**: every live Rex session and its tabs (`●` = a Claude session runs there), then **Closed**,
 the sessions you can resume, with their `last_state` in Note.
 
-Cost is an estimate (`~$`). It is the sum over the session's transcript and its subagent transcripts in
-`~/.claude/projects`, priced by `configs/ai-stats/ai_stats.py`.
+Cost is an estimate (`~$`), priced by `configs/ai-stats/ai_stats.py`. A session's cost is its transcript plus its
+subagent transcripts in `~/.claude/projects`. A ticket's **Cost est.** is the lifetime total over every session
+that worked on it, each counted once: the row's live and resumable sessions, plus any transcript whose project-dir
+slug (the worktree) or dominant recorded `gitBranch` carries the ticket id (`nes-1234` in any case; `nes-12` does
+not match `nes-1234`), whether or not a tab is open. The branch is sampled (16 chunks of 16 KB per transcript) and
+cached with the cost in `~/.cache/rexinbox/scan.json`, keyed by mtime and size, so only the first refresh is slow.
+
+When a scanned transcript uses a model priced only by a family entry (`claude-opus`, `claude-sonnet`,
+`claude-haiku`, `claude-fable`, `claude-mythos`) or by none, the header adds `⚠ priced by fallback: claude-opus-6`
+or `⚠ unpriced: claude-x`. Add a price entry for the model in `ai_stats.py`.
+
+When rexinbox starts inside Rex (`REX_BLOCK` set) it renames its own block to `rexinbox` (`rex block rename`; a failure is ignored), so agents can find the pane by label.
 
 ## Keys
 
@@ -51,6 +62,7 @@ names switches view · `r` refreshes now (Linear included) · `p` marks or unmar
 | `REXINBOX_REFRESH` | `30` | Seconds between refreshes |
 | `REXINBOX_LINEAR_REFRESH` | `300` | Seconds a Linear answer is reused (cached in `~/.cache/rexinbox/`) |
 | `REXINBOX_CLOSED_DAYS` | `14` | How far back closed sessions are listed |
+| `REXINBOX_STALE_HOURS` | `6` | A run still in flight whose `status.md` is older than this shows in Needs you |
 | `REXINBOX_SORT_STATES` | `In Progress,In Review,Acceptance Testing on TST,Acceptance Testing on STG` | Status sessions are made in this order; other statuses follow |
 | `REXINBOX_ALIASES` | `open-sessions=open,esc-migration=esc,3d-blender=blender,claude-audits=audits,backup-exclusions=backup,resume-in-progress=resume,claude-refresh=refresh` | Short names for `◆` orchestrator tabs (default: the run slug) |
 | `REXINBOX_SORT_EXCLUDE` | | Comma-separated window or session labels, or id suffixes, that are never renamed or moved |
@@ -68,6 +80,9 @@ One view for everything waiting on you, grouped by session (same order as Sessio
 | `rexorch` | open questions in `~/.rex-orchestrator/inbox/<TICKET>.jsonl` (`rexorch ask`) | the session's main-thread | `rexorch answer TICKET ID TEXT`, so the worker gets it |
 | `demo` | registry entries with `demo_ready` | the session's main-thread | (none) |
 | `picker` | a Claude tab with a picker open (AskUserQuestion) | that tab | (none: rexinbox never types into it) |
+| `run` | a run under `$REXINBOX_HOME/runs/` with no `status.md` (or an empty one), or whose phase isn't `done` / `handed off…` and whose `status.md` hasn't changed for `REXINBOX_STALE_HOURS`: `run <slug>: no status`, `run <slug>: status unchanged 21h` | the session's main-thread | (none) |
+
+Inbox lines may end ` · @<local ISO minute>` (for example `· @2026-12-10T08:30`). The stamp is not shown; the item shows its age (`5h`, `3d`) instead, and items are listed oldest first, with undated lines (the old backlog) before dated ones. An inbox line whose ticket ids are all completed or canceled in Linear is hidden (display only; `inbox.md` is never written). Tickets outside your assigned list are looked up in one Linear query and cached in `~/.cache/rexinbox/ticket-states.json`. A run's `status.md` first line may be `<phase> · <local ISO minute>`; that time is used for staleness instead of the file's mtime.
 
 A rexorch question that repeats an inbox line (same ticket, most words shared) shows once, as `inbox+rexorch`, and is answered through rexorch. Picker detection is read-only: it captures the last lines of Claude tabs that aren't busy, requires the picker's own hint line (`… Enter to select · Esc to cancel`) at the bottom, and caches each tab's answer for 60 s. `REXORCH_HOME` overrides `~/.rex-orchestrator`.
 
