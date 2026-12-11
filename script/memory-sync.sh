@@ -37,13 +37,22 @@ fi
 
 check=0
 [ "${1:-}" = "--check" ] && check=1
+if [ "$check" = 0 ]; then
+	source "$dotfiles/script/common/symlink.sh"
+	require_native_symlinks # Windows: needs elevation or Developer Mode; stops before any link is removed
+fi
 
 rc=0
 
 # Each harness reads one fixed path; point it at the canonical file.
 for link in "$HOME/.claude/CLAUDE.md" "$HOME/.config/opencode/AGENTS.md"; do
 	if [ -L "$link" ] && [ "$(readlink -f -- "$link")" = "$src" ]; then
-		continue
+		# Windows: relink anyway (outside --check). Git Bash cannot tell a trusted link from an untrusted (non-elevated)
+		# one, so from an admin shell this upgrades it; see require_native_symlinks in script/common/symlink.sh.
+		case "$OSTYPE:$check" in
+		msys*:0 | cygwin*:0) ;;
+		*) continue ;;
+		esac
 	fi
 	if [ "$check" = 1 ]; then
 		if [ -f "$link" ] && diff -q "$src" "$link" >/dev/null; then

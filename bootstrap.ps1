@@ -1,5 +1,6 @@
 # bootstrap.ps1 - set up the Windows profile of these dotfiles. Design: docs/windows-native.md
 #
+#   Run from an elevated PowerShell (Run as administrator), or with Developer Mode on: the configs are symlinks.
 #   Review first, then run from the commit you reviewed:
 #     irm https://raw.githubusercontent.com/whoisjordangarcia/dotfiles/<commit>/bootstrap.ps1 | iex
 #   Unattended (irm | iex cannot pass parameters):
@@ -23,15 +24,15 @@ $ErrorActionPreference = 'Stop'
 function Write-Step([string]$Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
 function Write-Warn([string]$Message) { Write-Host "!!  $Message" -ForegroundColor Yellow }
 
+function Test-Elevated {
+	$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+	return (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Test-DeveloperMode {
 	$key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
 	$value = Get-ItemProperty -Path $key -Name AllowDevelopmentWithoutDevLicense -ErrorAction SilentlyContinue
 	return ($null -ne $value -and $value.AllowDevelopmentWithoutDevLicense -eq 1)
-}
-
-function Test-Elevated {
-	$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-	return (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
 function Update-SessionPath {
@@ -114,8 +115,11 @@ function Select-GroupsInteractively($AllGroups) {
 if ($env:OS -ne 'Windows_NT') { throw 'bootstrap.ps1 only runs on Windows.' }
 if ($Preset -and @('Minimal', 'Standard', 'Full') -notcontains $Preset) { throw "Unknown preset '$Preset'. Use Minimal, Standard or Full." }
 
-if (-not (Test-DeveloperMode)) {
-	$message = 'Developer Mode is off, and the dotfiles need it for real symlinks. Turn it on in Settings > System > For developers, then run this again.'
+# The modules symlink configs home: that needs an elevated shell or Developer Mode (lets a normal user link).
+# Elevated is preferred - its links are always trusted; see the caveat in script/common/symlink.sh, which enforces
+# the same rule for a later `dot run`.
+if (-not (Test-Elevated) -and -not (Test-DeveloperMode)) {
+	$message = 'The dotfiles are symlinks: run this from an elevated PowerShell (Run as administrator), or turn on Developer Mode (Settings > System > For developers) and run it again.'
 	if ($DryRun) { Write-Warn $message } else { throw $message }
 }
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {

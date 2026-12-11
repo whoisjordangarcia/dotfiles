@@ -27,6 +27,9 @@ FARMS=("$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.cursor/skills")
 
 source "$DOTFILES/script/common/dot_env.sh"
 dot_export_env
+# Windows: native links (elevated shell or Developer Mode), or stop before step 3 removes any (script/common/symlink.sh).
+source "$DOTFILES/script/common/symlink.sh"
+require_native_symlinks
 mkdir -p "$GLOBAL"
 
 # Never sync into the repo. If ~/.agents (or ~/.agents/skills) is a symlink into the dotfiles, the copies below

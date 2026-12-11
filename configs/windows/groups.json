@@ -6,7 +6,7 @@
       "tier": "user",
       "default": true,
       "presets": ["Minimal", "Standard", "Full"],
-      "modules": ["python/windows", "git", "ssh", "gh/windows", "lazygit/windows"]
+      "modules": ["python/windows", "git", "ssh", "gh/windows", "lazygit/windows", "powershell"]
     },
     {
       "id": "claude-agents",

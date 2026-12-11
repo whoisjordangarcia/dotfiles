@@ -24,7 +24,7 @@ Fresh box flow: `bootstrap.ps1` → winget installs Git for Windows (ships bash)
 
 | Piece | Role |
 |---|---|
-| `bootstrap.ps1` (repo root) | Curl-able (`irm <raw-url> \| iex`). Checks Developer Mode, installs Git for Windows, clones the repo, shows the checklist, runs `dot run <modules>` under Git Bash. Elevates only if an admin-tier group is picked. |
+| `bootstrap.ps1` (repo root) | Curl-able (`irm <raw-url> \| iex`). Needs an elevated shell or Developer Mode (stops otherwise; `-DryRun` only warns), installs Git for Windows, clones the repo, shows the checklist, runs `dot run <modules>` under Git Bash. |
 | `script/windows_components.sh` | Side-effect-free; defines `component_installation` (same contract as the other `*_components.sh`). |
 | `script/windows_installation.sh` | Same shape as `mac_installation.sh`. |
 | `bin/dot` `detect_system` | `msys*\|cygwin*` branch returning `windows`. Git Bash on the PC reports `OSTYPE=cygwin` (with `MSYSTEM=MINGW64`), so both spellings matter. |
@@ -33,8 +33,19 @@ Reused: `run_components`, `log.sh`, the test runner. `symlink.sh` gains `require
 `dot_claude_settings_name`.
 
 Symlinks: `script/common/symlink.sh` exports `MSYS`/`CYGWIN=winsymlinks:nativestrict` so `ln -s` makes real NTFS
-symlinks and fails loudly rather than silently copying. Requires Developer Mode, which `bootstrap.ps1` will check first. Claude's
+symlinks and fails loudly rather than silently copying. `require_native_symlinks` lets a module link when the shell is
+elevated (`net session` succeeds) **or** Developer Mode is on (`AllowDevelopmentWithoutDevLicense` = 1); with neither, it
+runs `script/windows/enable-developer-mode.ps1` (one UAC prompt) and stops before touching anything if that is declined.
+`bootstrap.ps1` applies the same rule. Caveat: an earlier session saw Claude Code report `EUNKNOWN` on a non-elevated
+`~/.claude/settings.json` link (Windows' "untrusted" link, ERROR_UNTRUSTED_MOUNT_POINT); re-tested 2026-12-11 on build
+26200, non-elevated file and directory links were followed by Node `fs.statSync`, PowerShell and cmd. If a linked config
+stops loading, re-run its module from an admin shell: since Git Bash cannot tell a trusted link from an untrusted one,
+`link_file`, `memory-sync.sh` and `script/skills/setup.sh` recreate existing links on every Windows run. Claude's
 `settings.json` is a symlink to `settings.windows.json`, as on macOS (where it links the work or personal file).
+
+PowerShell profile (`powershell` module): `$PROFILE` for 5.1 and 7 is a two-line stub that dot-sources
+`configs/powershell/profile.ps1`, so it needs no symlink. The profile ports the zsh aliases (`c`, `ca`, `cy`, `cr`,
+`cb`, git shortcuts); `reload` re-sources it.
 
 ## Checklist groups (bootstrap UX)
 
@@ -118,7 +129,7 @@ the audit only records the result). Board, CPU and RAM-kit model are read from t
 
 Today `dot run`/`run_components` stop at the first failing module. The independent-modules behaviour below is
 planned for `bootstrap.ps1`: one failure is reported at the end and does not abort the rest. Hard stops: Developer
-Mode off, no network for winget. Admin-tier groups without elevation are skipped with a message, not partially run.
+Mode still off after its admin prompt, no network for winget. Admin-tier groups without elevation are skipped with a message, not partially run.
 
 ## Security
 

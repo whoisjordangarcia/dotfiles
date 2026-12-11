@@ -15,6 +15,7 @@ component_installation=(
 	ssh
 	gh/windows
 	lazygit/windows
+	powershell
 	node/windows
 	claude
 	agents
