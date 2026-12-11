@@ -361,7 +361,7 @@
       "effortLevel": "high"
     }
   },
-  "autoCompactWindow": 600000,
+  "autoCompactWindow": 400000,
   "autoUpdatesChannel": "latest",
   "tui": "default",
   "showThinkingSummaries": true,
