@@ -276,3 +276,22 @@ rex.set("resume.trust.nvim_files", {
   flags   = { ["-c"] = { "keep", values = 1 }, ["-S"] = "refuse" },
   detect  = true,
 })
+-- Plugins. Each is optional: a machine without it still loads this file.
+-- rexdiff (go install github.com/rednafi/rexdiff/cmd/rexdiff@latest && rexdiff install):
+-- agent diff review, toggled with cmd+shift+e (set in ~/.config/rex/rexdiff.lua).
+pcall(require, "rexdiff")
+
+-- Amber plugin manager (https://github.com/rawnly/amber, installed with its install.sh).
+-- After adding a plugin here, run `amber install`.
+local amber_ok, amber = pcall(dofile, (os.getenv("HOME") or "") .. "/.local/share/rex/amber/amber.lua")
+if amber_ok then
+  amber.setup({
+    plugins = {
+      -- Answer agent output line by line: cmd+shift+m annotate mode, cmd+shift+enter paste.
+      -- Review is moved off cmd+shift+r (tab rename) and stays in the palette.
+      -- The repo keeps annotate.lua at its root; Amber loads from lua/, so build copies it there.
+      { "alecharmon/rex-annotate", main = "annotate", opts = { keys = { review = false } },
+        build = "mkdir -p lua && cp annotate.lua lua/ && grep -qx lua/ .git/info/exclude || echo lua/ >> .git/info/exclude" },
+    },
+  })
+end
