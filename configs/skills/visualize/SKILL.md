@@ -41,6 +41,6 @@ Turn a code change into a stepper: one concrete **scenario** traced through the 
 5. **Verify.** Parse-check the script, then open it:
    ```bash
    f=~/.cache/visualize/<slug>.html
-   sed -n '/<script>/,/<\/script>/p' "$f" | sed '1d;$d' > /tmp/visualize-check.js && node --check /tmp/visualize-check.js && open "$f"
+   sed -n '/<script>/,/<\/script>/p' "$f" | sed '1d;$d' > /tmp/visualize-check.js && node --check /tmp/visualize-check.js && { open "$f" 2>/dev/null || start "" "$f"; }
    ```
    Done when `node --check` exits 0 and the file is open. Reply with the path and the scenario in one line.

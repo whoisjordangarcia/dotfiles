@@ -41,6 +41,14 @@ case "$(cd -- "$GLOBAL" && pwd -P)/" in
     ;;
 esac
 
+# Windows (Git Bash): skills that cannot run there. ghostmux is a macOS app; show-image (sips) and show-html
+# (termios raw mode, macOS Chrome paths) need macOS/a POSIX tty; win11-vm and ida-vm drive the Omarchy laptop's VM.
+# DOT_SKILLS_OSTYPE lets setup_test.sh exercise this branch on any OS.
+case "${DOT_SKILLS_OSTYPE:-$OSTYPE}" in
+msys* | cygwin*) os_unsupported=" ghostmux show-image show-html win11-vm ida-vm " ;;
+*) os_unsupported="" ;;
+esac
+
 # 1. local skills → managed copies in the global root (the CLI owns that directory, so copies, not symlinks)
 synced=0
 for src in "$LOCAL"/*/; do
@@ -54,6 +62,10 @@ for src in "$LOCAL"/*/; do
 		continue
 		;;
 	esac
+	if [[ "$os_unsupported" == *" $name "* ]]; then
+		rm -rf "$dst"
+		continue
+	fi
 	if [ -L "$dst" ] || ! [ -f "$dst/SKILL.md" ] || ! diff -rq "$src" "$dst" >/dev/null 2>&1; then
 		rm -rf "$dst"
 		cp -a "$src" "$dst"

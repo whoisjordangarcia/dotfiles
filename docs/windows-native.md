@@ -17,6 +17,11 @@ glazeWM + Windows Terminal, Windows tweaks (privacy, debloat, Explorer/UX, perfo
 Out: neovim, starship and a PowerShell profile (explicitly not wanted on Windows); zsh, tmux, ghostty (no native
 build); WSL (not chosen); a general-purpose app catalogue (that is WinUtil's job).
 
+Not on Windows by design: the `ghostmux`, `show-image`, `show-html`, `win11-vm` and `ida-vm` skills (macOS, a POSIX tty,
+or the Omarchy laptop's VM; filtered in `script/skills/setup.sh`), and the Rex plugins in `configs/rex/init.lua` —
+rexdiff ships macOS builds only and Amber (with rex-annotate, which shells out to `/bin/sh`/`stty` and
+`pbpaste`/`wl-paste`) supports macOS and Linux only. `init.lua` loads both optionally, so Rex starts without them.
+
 ## Architecture
 
 Fresh box flow: `bootstrap.ps1` → winget installs Git for Windows (ships bash) → Git Bash runs `bin/dot` →

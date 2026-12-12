@@ -11,7 +11,11 @@ usage: rexrun status "<phase>"
        rexrun send (-b BLOCK [-s SESSION] | -w WINDOW | --main | --orch) "<text>"
        rexrun prune [--dry-run]
 """
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows (Git Bash): no fcntl; msvcrt byte-range locks stand in for flock
+    fcntl = None
+    import msvcrt
 import json
 import os
 import re
@@ -51,7 +55,16 @@ def stamp():
 def inbox_lock():
     HOME.mkdir(parents=True, exist_ok=True)
     with open(HOME / "inbox.lock", "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        else:
+            # LK_LOCK gives up after ~10 s with OSError; keep waiting, as flock does.
+            while True:
+                try:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    pass
         yield
 
 

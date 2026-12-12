@@ -5,6 +5,10 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 
 TEST_HOME=$(mktemp -d)
+# Git Bash: native links, as script/common/symlink.sh sets for setup.sh (the default copies, and fails on a dangling link).
+case "$OSTYPE" in
+msys* | cygwin*) export MSYS=winsymlinks:nativestrict CYGWIN=winsymlinks:nativestrict ;;
+esac
 trap 'rm -rf "$TEST_HOME"' EXIT
 
 fail() {
@@ -23,7 +27,8 @@ seed_home() {
 }
 
 run_setup() {
-	env -u WORK_ENV HOME="$TEST_HOME" DOT_ENVIRONMENT="$1" "$REPO_ROOT/script/skills/setup.sh" >/dev/null 2>&1 ||
+	# DOT_SKILLS_OSTYPE: the non-Windows skill set, whatever OS runs the test (the Windows set is tested below).
+	env -u WORK_ENV HOME="$TEST_HOME" DOT_ENVIRONMENT="$1" DOT_SKILLS_OSTYPE="${2:-linux-gnu}" "$REPO_ROOT/script/skills/setup.sh" >/dev/null 2>&1 ||
 		fail "setup.sh exited non-zero in $1 mode"
 }
 
@@ -52,6 +57,16 @@ done
 [ -f "$TEST_HOME/.claude/skills/win11-vm/SKILL.md" ] || fail "win11-vm missing in personal mode"
 echo "✓ switching to personal removes nest-* skills; personal-only skills synced"
 
+run_setup personal msys
+for skill in ghostmux show-image show-html win11-vm ida-vm; do
+	[ -e "$TEST_HOME/.agents/skills/$skill" ] && fail "$skill synced on Windows"
+	for farm in "${FARMS[@]}"; do
+		[ -L "$TEST_HOME/$farm/$skill" ] && fail "$farm/$skill link kept on Windows"
+	done
+done
+[ -f "$TEST_HOME/.claude/skills/rex/SKILL.md" ] || fail "rex skill missing on Windows"
+echo "✓ Windows skips skills that need macOS, a POSIX tty or the Omarchy VM; the rest still sync"
+
 # ~/.agents linked into the repo (the old layout): refuse, and write nothing into the working tree.
 rm -rf "$TEST_HOME"
 mkdir -p "$TEST_HOME"
@@ -64,4 +79,4 @@ fi
 [ -d "$TEST_HOME/.claude/skills" ] && fail "setup.sh linked farms before refusing"
 echo "✓ refuses to sync when ~/.agents resolves inside the repo"
 
-echo "All 5 tests passed"
+echo "All 6 tests passed"
