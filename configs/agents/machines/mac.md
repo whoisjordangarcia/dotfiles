@@ -7,9 +7,9 @@ macOS, dotfiles in `~/dev/dotfiles` symlinked home. Read a section when the task
 ## Notes vault (`~/dev/notes`)
 
 Plain markdown in a git repo; the vault's own `AGENTS.md` is the rulebook. Rule of thumb: **text matching → native
-file tools (`rg`/`Glob`); questions about Obsidian's metadata (tasks, tags, backlinks, frontmatter, orphans) →
-`notes-cli` skill** (the official `obsidian` CLI, needs the Obsidian app running). Daily notes → `daily-note` skill;
-find/create/organize/commit → `obsidian-vault` skill. Why: `~/dev/notes/10 - Meta/Vault Tooling Decision.md`.
+file tools (`rg`/`Glob`); questions about Obsidian's metadata (tasks, tags, backlinks, frontmatter, orphans) → the
+`obsidian` skill** (the official `obsidian` CLI, needs the Obsidian app running), which also covers daily notes and
+finding, creating and committing notes. Why: `~/dev/notes/10 - Meta/Vault Tooling Decision.md`.
 
 ## Browsing
 

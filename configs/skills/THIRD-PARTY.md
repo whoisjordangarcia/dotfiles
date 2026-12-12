@@ -13,8 +13,8 @@ npx -y skills find <query>             # find something new (interactive)
 
 `script/skills/install.sh` runs `npx -y skills add <source> -g -a '*' --copy -y -s <name>`, which installs into every
 agent directory the CLI knows (Claude Code, Codex, Cursor, OpenCode, Pi), so one command covers all four harnesses.
-The farms under `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`, `~/.cursor/skills` also carry the local
-skills from this repo as symlinks (see `script/skills/setup.sh`); the CLI's installs are real directories beside them.
+`script/skills/setup.sh` copies the local skills from this repo into `~/.agents/skills`, beside the CLI's installs,
+and symlinks every skill there into the farms under `~/.claude/skills`, `~/.codex/skills` and `~/.cursor/skills`.
 
 ## Manifest
 
@@ -49,7 +49,7 @@ on every sync: after upgrading REA or Rex, copy the new skill over the one here 
 ## Local skills (kept here on purpose)
 
 `configs/skills/` holds only skills written for this machine: `win11-vm`, `things3` (remote, via the Mac mini),
-`ida-vm`, `ralph-prd`, `daily-note`, `obsidian-vault`, `notes-cli` (Obsidian vault, Linux config path), plus
+`ida-vm`, `obsidian` (Obsidian vault), plus
 `gws-*` and the `nest-*` work skills (synced on work machines only; `win11-vm`, `ida-vm`, `diagnose-crash` and
 `meal-planning` are personal-only — both lists live in `script/skills/setup.sh`). Omarchy's `omarchy` and `diagnose-crash`
 are not here at all — they are symlinked from `/usr/share/omarchy/default/agents/skills/`, so an Omarchy update

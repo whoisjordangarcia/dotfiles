@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jordangarcia.rex-todo-float</string>
+  <!-- __REX__ and __HOME__ are filled in by script/rex/setup.sh -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REX__</string>
+    <string>--autostart=false</string>
+    <string>do</string>
+    <string>--all</string>
+    <string>__HOME__/dev/dotfiles/configs/rex/todo-float.lua</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- Restart when the Rex server isn't up yet or goes away; a clean exit 0
+       (another watcher already running) is left alone -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>StandardOutPath</key>
+  <string>/tmp/rex-todo-float.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/rex-todo-float.log</string>
+</dict>
+</plist>

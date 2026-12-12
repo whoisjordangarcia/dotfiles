@@ -216,6 +216,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/rex-session-registry.sh\" 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
@@ -339,8 +348,7 @@
     "mode": "append",
     "verbs": [
       "Nesting",
-      "sahh good",
-      "ralphing"
+      "sahh good"
     ]
   },
   "alwaysThinkingEnabled": true,
@@ -353,7 +361,7 @@
       "effortLevel": "high"
     }
   },
-  "autoCompactWindow": 600000,
+  "autoCompactWindow": 400000,
   "autoUpdatesChannel": "latest",
   "tui": "default",
   "showThinkingSummaries": true,

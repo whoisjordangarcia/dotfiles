@@ -55,9 +55,6 @@ superpowers/
 PRODUCT.md
 DESIGN.md
 
-# Ralph
-.ralph
-.ralphrc
 tasks/*
 
 settings.local.json

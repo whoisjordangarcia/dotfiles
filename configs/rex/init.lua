@@ -95,6 +95,15 @@ rex.action{
 }
 
 rex.action{
+  name  = "claude_side",
+  title = "Toggle Claude Usage Side Pane",
+  run   = function(ctx)
+    toggle_side(ctx, "claude-panel", { os.getenv("HOME") .. "/dev/dotfiles/configs/rex/bin/rex-claude-panel" },
+      { direction = "horizontal", side = "after", ratio = 0.7 })
+  end,
+}
+
+rex.action{
   name  = "split_worktree",
   title = "Split Pane in This Tab's Worktree",
   args  = { direction = "string" },
@@ -118,6 +127,7 @@ rex.bind("cmd+d", "split_worktree", { direction = "right" })
 rex.bind("cmd+shift+d", "split_worktree", { direction = "down" })
 rex.bind("cmd+shift+g", "diff_side")
 rex.bind("cmd+shift+j", "pr_side")
+rex.bind("cmd+shift+u", "claude_side")
 
 -- ═══ tmux muscle memory ═════════════════════════════════════════════════════
 -- Ported from configs/tmux/.tmux.conf. Prefix is ctrl+a, as a key sequence

@@ -1,7 +1,6 @@
 #!/bin/bash
 # Permission Request Notification Hook for Claude Code
 # Sends a macOS notification when Claude requests permission
-# Uses a more alerting sound when the session contains "ralph"
 
 set -eo pipefail
 
@@ -38,13 +37,7 @@ else
   ' 2>/dev/null | head -c 200 || echo 'operation')
 fi
 
-# Choose sound based on session name
-# Use longer, more alerting sound for ralph-related sessions
-if echo "$SESSION" | grep -qi 'ralph'; then
-  SOUND='Funk' # Longer, more dramatic alert for Ralph
-else
-  SOUND='Glass' # Subtle notification sound
-fi
+SOUND='Glass'
 
 # Send notification using terminal-notifier
 # Use -sender to show Ghostty icon instead of Terminal

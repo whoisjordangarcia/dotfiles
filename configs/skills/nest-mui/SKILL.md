@@ -113,18 +113,6 @@ function Field({ sx }: { sx?: SxProps<Theme> }) {
 />
 ```
 
-### Responsive Values
-
-```typescript
-<Box
-  sx={{
-    width: { xs: '100%', sm: '80%', md: '60%' },
-    display: { xs: 'none', md: 'block' },
-    fontSize: { xs: '1rem', md: '1.5rem' },
-  }}
-/>
-```
-
 ---
 
 ## Project Hooks & Components
@@ -287,20 +275,6 @@ Key props: `gridId` + `storePreferences` for localStorage persistence, `totalRow
 ---
 
 ## Common Patterns
-
-### Card
-
-```typescript
-<Card>
-  <CardContent>
-    <Typography variant="h5" component="div">Title</Typography>
-    <Typography variant="body2" color="text.secondary">Description</Typography>
-  </CardContent>
-  <CardActions>
-    <Button size="small">Learn More</Button>
-  </CardActions>
-</Card>
-```
 
 ### Loading States
 

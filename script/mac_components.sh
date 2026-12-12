@@ -27,6 +27,8 @@ component_installation=(
   rift/mac
   ghostty/mac
   rex
+  rexinbox
+  rex-question
   terminal-browser
   # code
   lazygit/mac
@@ -45,4 +47,5 @@ component_installation=(
   sunshine/mac
   appearance-watcher/mac
   sd-backup/mac
+  backup-exclusions/mac
 )

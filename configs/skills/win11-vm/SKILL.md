@@ -9,8 +9,7 @@ The local Windows 11 VM is a dockurr/windows container on this laptop, reached o
 for GUI automation. Use this skill when the user asks to run a Windows command, reach the VM, move files to or from
 it, screenshot the desktop, click/type in it, install something, or debug host↔VM connectivity. Triggers: `win11`,
 "the vm", `win11ctl`, `omarchywin11`, `172.18.0.2`, `WIN-37LQ4CJQ6J5`, "copy to the vm".
-Container lifecycle, readiness checks, RAM/disk config and footguns are all in this file — it is the only VM
-reference here.
+SSH, `win11ctl`, file transfer and the footguns of this path are in this file; it is the only VM reference here.
 >
 > **This is NOT the 4090 Windows desktop.** That box is a separate host (`ssh superheavy` / `win11`).
 
@@ -106,10 +105,9 @@ The `win11-4090` model provider in `~/.config/opencode/opencode.json`
 (`http://127.0.0.1:8081/v1`) belongs to the **separate 4090 Windows desktop**, not this VM —
 it is a model endpoint, not a machine-control channel.
 
-That box is **not reachable from here right now** (no route to `.95` or `.25` as of
-2026-10-10, and no local listener on 8081). Its address is genuinely ambiguous — `.95` vs
-`.25`, plus a `jordan` vs `jordangarcia` user mismatch — and that is documented as an open
-item in the VM's own config. Do not guess; read the file.
+Its address is unresolved — `.95` vs `.25`, plus a `jordan` vs `jordangarcia` user mismatch —
+and is documented as an open item in the VM's own config. Check that it answers before relying
+on it, and read that file rather than guessing.
 
 ## Teardown
 

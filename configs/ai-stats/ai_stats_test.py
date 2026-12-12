@@ -105,6 +105,13 @@ with tempfile.TemporaryDirectory() as tmp:
     js = cs.summary(data)
     check("json: today, week and month totals", js["today"] == js["week"] == js["month"] and js["today"]["tokens"] == 215)
     check("json: cache age in seconds", js["limits_age_secs"] == 10)
+    wed = datetime(2026, 12, 9).date()
+    days = [{"tokens": {"opus": i}, "cost": {"opus": float(i)}} for i in range(30)]
+    js = cs.summary({**data, "per_day": days, "today": wed})
+    check("json: week runs from Monday, month from the 1st",
+          js["week"]["tokens"] == 27 + 28 + 29 and js["month"]["tokens"] == sum(range(21, 30)))
+    check("json: daily series ends today, one entry per day",
+          len(js["daily"]) == 30 and js["daily"][-1] == {"date": "2026-12-09", "tokens": 29, "cost_usd": 29.0})
     for panel in cs.PANELS:
         check(f"panel renders: {panel}", len(cs.render(data, cs.DAYS - 1, "cost", panel)) > 10)
     check("window has one slot per day", len(data["per_day"]) == cs.DAYS)
@@ -211,6 +218,14 @@ check("1h cache writes at 2x, 5m at 1.25x", cs.cost_usd("claude-sonnet-5", {
     "cache_creation_input_tokens": 2_000_000, "cache_creation": {"ephemeral_1h_input_tokens": 1_000_000}}) == 2 * 2 + 2 * 1.25)
 check("fast mode doubles the price", cs.cost_usd("claude-opus-5", {"output_tokens": 1_000_000, "speed": "fast"}) == 50)
 check("unknown model costs nothing", cs.cost_usd("claude-mystery", {"input_tokens": 1}) == 0)
+check("price_kind: a version entry is exact", cs.price_kind("claude-opus-5-5-20261101") == "exact")
+check("price_kind: a new version priced only by its family is a fallback", cs.price_kind("claude-opus-6") == "fallback")
+check("price_kind: every family prefix is a fallback", all(cs.price_kind(f + "-9") == "fallback" for f in sorted(cs.FAMILY_PREFIXES)))
+check("price_kind: an unknown model is unpriced", cs.price_kind("claude-x") == "none")
+check("opus 5.5 at $4/$20, cache reads $0.20", cs.cost_usd("claude-opus-5-5", {
+    "input_tokens": 1_000_000, "output_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000}) == 24.2)
+check("sonnet 5.5 cache reads at $0.10/MTok", cs.cost_usd("claude-sonnet-5-5", {"cache_read_input_tokens": 1_000_000}) == 0.1)
+check("fable 5.2 at $8/$40", cs.cost_usd("claude-fable-5-2", {"input_tokens": 1_000_000, "output_tokens": 1_000_000}) == 48)
 
 rows = [plain(r) for r in cs.column_chart([{}, {"opus": 4}, {"opus": 8}], ["opus"], height=2, recent=0)]
 check("chart top row fills only the max column", rows[0].endswith("┤    █ "))

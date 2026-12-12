@@ -52,7 +52,7 @@ Run `pnpm exec husky` before your first commit.
 
 `core.hooksPath` points at `.husky/_/`, which is gitignored and not created in new worktrees. When it's missing git silently skips every hook — lint-staged, prettier, eslint — and unformatted code lands on the branch and breaks CI.
 
-Idempotent; also runs via `pnpm i` and `nx run doctor`. Verify: `test -f "$(git config --get core.hooksPath)/pre-commit" && echo ok`.
+Idempotent; `wt create` and `wt setup` run it for you, `pnpm i` and `pnpm run doctor` don't. Verify: `(cd "$(git rev-parse --show-toplevel)" && test -f "$(git config --get core.hooksPath)/pre-commit") && echo ok`.
 
 ## Concurrency
 
