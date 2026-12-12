@@ -10,11 +10,12 @@ component_installation=(
 	vim-starter
 	tmux
 	rex
-	rexinbox
-	rex-question
 	zmx/linux
 	starship
 	fastfetch
 	claude
 	agents
 )
+
+# The rex-main-thread orchestrator stack (inbox TUI, question picker) is work-only, like its skill.
+if [[ "${WORK_ENV:-}" == "1" ]]; then component_installation+=(rexinbox rex-question); fi

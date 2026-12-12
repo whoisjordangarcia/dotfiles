@@ -41,13 +41,20 @@ case "$(cd -- "$GLOBAL" && pwd -P)/" in
     ;;
 esac
 
-# Windows (Git Bash): skills that cannot run there. ghostmux is a macOS app; show-image (sips) and show-html
+# Windows (Git Bash): skills that cannot run there. show-image (sips) and show-html
 # (termios raw mode, macOS Chrome paths) need macOS/a POSIX tty; win11-vm and ida-vm drive the Omarchy laptop's VM.
 # DOT_SKILLS_OSTYPE lets setup_test.sh exercise this branch on any OS.
 case "${DOT_SKILLS_OSTYPE:-$OSTYPE}" in
-msys* | cygwin*) os_unsupported=" ghostmux show-image show-html win11-vm ida-vm " ;;
+msys* | cygwin*) os_unsupported=" show-image show-html win11-vm ida-vm " ;;
 *) os_unsupported="" ;;
 esac
+
+# Skills deleted from configs/skills: drop the copy an earlier run left in the global root (the prune below drops
+# the farm links). Third-party skills are never named here.
+# diagnose-crash: Omarchy ships its own, linked in step 2 (removing a link here never touches its target).
+for retired in ghostmux diagnose-crash; do
+	rm -rf "${GLOBAL:?}/$retired"
+done
 
 # 1. local skills → managed copies in the global root (the CLI owns that directory, so copies, not symlinks)
 synced=0
@@ -57,7 +64,7 @@ for src in "$LOCAL"/*/; do
 	dst="$GLOBAL/$name"
 	# Removing the copy leaves the farm links dangling; the prune below clears them.
 	case "$DOT_ENV:$name" in
-	personal:nest-* | work:win11-vm | work:ida-vm | work:diagnose-crash | work:meal-planning)
+	personal:nest-* | personal:rex-main-thread | work:win11-vm | work:ida-vm | work:meal-planning)
 		rm -rf "$dst"
 		continue
 		;;

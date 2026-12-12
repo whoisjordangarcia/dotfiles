@@ -17,7 +17,7 @@ command **without running it**. You never delete anything yourself until the use
 ~/.claude/skills/disk-cleanup/disk-survey --json     # machine-readable; --root DIR, --min-kb N, --top N
 ```
 
-The user may want `--live` in a split pane while they clean (see the `rex` / `ghostmux` skills), so they watch
+The user may want `--live` in a split pane while they clean (see the `rex` skill), so they watch
 space come back. Run it in a pane, not in your own tool call (it never exits without `--count`).
 
 ## Procedure

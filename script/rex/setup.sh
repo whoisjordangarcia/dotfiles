@@ -5,6 +5,8 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 
 source "$SCRIPT_DIR/../common/log.sh"
 source "$SCRIPT_DIR/../common/symlink.sh"
+source "$SCRIPT_DIR/../common/dot_env.sh"
+dot_export_env
 
 # The Rex server reads init.lua from its own machine, and Rex for Mac/Windows run
 # key actions from their bundled server's file even for remote sessions — so every
@@ -18,9 +20,14 @@ mkdir -p "$REX_DIR"
 link_file "$SCRIPT_DIR/../../configs/rex/init.lua" "$REX_DIR/init.lua"
 
 # Helpers the main-thread skill's agents call by name (rexrun: run bookkeeping; show-report: HTML beside rexinbox).
+# Work only, like the rex-main-thread skill (script/skills/setup.sh); a personal run drops links an earlier run left.
 mkdir -p "$HOME/.local/bin"
 for helper in rexrun show-report; do
-	link_file "$SCRIPT_DIR/../../configs/rex/bin/$helper" "$HOME/.local/bin/$helper"
+	if [[ "$DOT_ENV" == "work" ]]; then
+		link_file "$SCRIPT_DIR/../../configs/rex/bin/$helper" "$HOME/.local/bin/$helper"
+	elif [[ -L "$HOME/.local/bin/$helper" ]]; then
+		rm "$HOME/.local/bin/$helper"
+	fi
 done
 
 # Automatic tab names (configs/rex/autoname.lua) and the floating Todo + Claude panes

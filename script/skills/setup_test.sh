@@ -33,7 +33,10 @@ run_setup() {
 }
 
 seed_home
+mkdir -p "$TEST_HOME/.agents/skills/ghostmux" && echo "# x" >"$TEST_HOME/.agents/skills/ghostmux/SKILL.md"
 run_setup work
+[ -e "$TEST_HOME/.agents/skills/ghostmux" ] && fail "retired ghostmux copy survived"
+[ -L "$TEST_HOME/.claude/skills/ghostmux" ] && fail "retired ghostmux link survived"
 echo "✓ setup.sh runs to completion (portable find)"
 
 [ -f "$TEST_HOME/.agents/skills/nest-mui/SKILL.md" ] || fail "nest-mui not copied in work mode"
@@ -42,6 +45,7 @@ for farm in "${FARMS[@]}"; do
 done
 [ -e "$TEST_HOME/.agents/skills/win11-vm" ] && fail "personal-only win11-vm synced in work mode"
 [ -L "$TEST_HOME/.claude/skills/win11-vm" ] && fail "personal-only win11-vm linked in work mode"
+[ -f "$TEST_HOME/.claude/skills/rex-main-thread/SKILL.md" ] || fail "work-only rex-main-thread missing in work mode"
 echo "✓ work mode syncs nest-* skills into every farm; personal-only skills skipped"
 
 [ -f "$TEST_HOME/.claude/skills/hand-installed/SKILL.md" ] || fail "hand-installed real skill dir was deleted"
@@ -55,10 +59,11 @@ for farm in "${FARMS[@]}"; do
 	[ -L "$TEST_HOME/$farm/nest-mui" ] && fail "$farm/nest-mui link kept in personal mode"
 done
 [ -f "$TEST_HOME/.claude/skills/win11-vm/SKILL.md" ] || fail "win11-vm missing in personal mode"
+[ -e "$TEST_HOME/.agents/skills/rex-main-thread" ] && fail "work-only rex-main-thread kept in personal mode"
 echo "✓ switching to personal removes nest-* skills; personal-only skills synced"
 
 run_setup personal msys
-for skill in ghostmux show-image show-html win11-vm ida-vm; do
+for skill in show-image show-html win11-vm ida-vm; do
 	[ -e "$TEST_HOME/.agents/skills/$skill" ] && fail "$skill synced on Windows"
 	for farm in "${FARMS[@]}"; do
 		[ -L "$TEST_HOME/$farm/$skill" ] && fail "$farm/$skill link kept on Windows"

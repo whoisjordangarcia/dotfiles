@@ -50,7 +50,7 @@ on every sync: after upgrading REA or Rex, copy the new skill over the one here 
 
 `configs/skills/` holds only skills written for this machine: `win11-vm`, `things3` (remote, via the Mac mini),
 `ida-vm`, `obsidian` (Obsidian vault), plus
-`gws-*` and the `nest-*` work skills (synced on work machines only; `win11-vm`, `ida-vm`, `diagnose-crash` and
+`gws-*` and the `nest-*` and `rex-main-thread` work skills (synced on work machines only; `win11-vm`, `ida-vm` and
 `meal-planning` are personal-only — both lists live in `script/skills/setup.sh`). Omarchy's `omarchy` and `diagnose-crash`
 are not here at all — they are symlinked from `/usr/share/omarchy/default/agents/skills/`, so an Omarchy update
 lands on its own.

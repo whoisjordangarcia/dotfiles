@@ -15,8 +15,6 @@ component_installation=(
 	vim
 	tmux
 	rex
-	rexinbox
-	rex-question
 	zmx/linux
 	bat/linux
 	ghostty/linux
@@ -42,3 +40,6 @@ component_installation=(
 	# T2 MacBook Touch Bar (tiny-dfr drop-in; no-ops on non-T2 hardware)
 	touchbar/arch
 )
+
+# The rex-main-thread orchestrator stack (inbox TUI, question picker) is work-only, like its skill.
+if [[ "${WORK_ENV:-}" == "1" ]]; then component_installation+=(rexinbox rex-question); fi

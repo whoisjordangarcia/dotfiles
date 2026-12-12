@@ -27,8 +27,6 @@ component_installation=(
   rift/mac
   ghostty/mac
   rex
-  rexinbox
-  rex-question
   terminal-browser
   # code
   lazygit/mac
@@ -49,3 +47,6 @@ component_installation=(
   sd-backup/mac
   backup-exclusions/mac
 )
+
+# The rex-main-thread orchestrator stack (inbox TUI, question picker) is work-only, like its skill.
+if [[ "${WORK_ENV:-}" == "1" ]]; then component_installation+=(rexinbox rex-question); fi
