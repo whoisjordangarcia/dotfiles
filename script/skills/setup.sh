@@ -13,15 +13,16 @@
 #        └── ~/.cursor/skills             Cursor
 #
 # ~/.agents is a real directory, never a link into this repo (checked below). OpenCode reads ~/.agents/skills
-# directly. Omarchy's own two skills (omarchy, diagnose-crash) stay symlinked to
-# /usr/share/omarchy/default/agents/skills so an Omarchy update lands on its own.
+# directly. Omarchy's own skills stay symlinked to /usr/share/omarchy/default/agents/skills so an Omarchy update
+# lands on its own — except where a local skill of the same name was synced (diagnose-crash): the local copy wins,
+# so there is one skill per name, never both.
 # Third-party skills are fetched with script/skills/install.sh — never vendored in the dotfiles.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 DOTFILES=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 LOCAL="$DOTFILES/configs/skills"
-OMARCHY=/usr/share/omarchy/default/agents/skills
+OMARCHY=${DOT_OMARCHY_SKILLS:-/usr/share/omarchy/default/agents/skills}
 GLOBAL="$HOME/.agents/skills"
 FARMS=("$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.cursor/skills")
 
@@ -58,10 +59,15 @@ for src in "$LOCAL"/*/; do
 	fi
 done
 
-# 2. Omarchy's skills into the global root as links to its tree
+# 2. Omarchy's skills into the global root as links to its tree, unless step 1 kept a local skill of that name.
+# (ln -sfn onto the local copy's real directory would not replace it: it drops a stray link inside it instead.)
 for src in "$OMARCHY"/*/; do
 	[ -f "$src/SKILL.md" ] || continue
-	ln -sfn "$src" "$GLOBAL/$(basename "$src")"
+	name=$(basename "$src")
+	if [ -d "$GLOBAL/$name" ] && [ ! -L "$GLOBAL/$name" ] && [ -f "$LOCAL/$name/SKILL.md" ]; then
+		continue
+	fi
+	ln -sfn "${src%/}" "$GLOBAL/$name"
 done
 
 # 3. every skill in the global root, linked into the other three farms

@@ -20,10 +20,13 @@ seed_home() {
 	echo "# x" >"$TEST_HOME/.claude/skills/hand-installed/SKILL.md"
 	ln -s "$TEST_HOME/external/example" "$TEST_HOME/.cursor/skills/external-example"
 	ln -s "$TEST_HOME/nowhere" "$TEST_HOME/.cursor/skills/gone"
+	mkdir -p "$TEST_HOME/omarchy/omarchy" "$TEST_HOME/omarchy/diagnose-crash"
+	echo "# omarchy" >"$TEST_HOME/omarchy/omarchy/SKILL.md"
+	echo "# omarchy diagnose-crash" >"$TEST_HOME/omarchy/diagnose-crash/SKILL.md"
 }
 
 run_setup() {
-	env -u WORK_ENV HOME="$TEST_HOME" DOT_ENVIRONMENT="$1" "$REPO_ROOT/script/skills/setup.sh" >/dev/null 2>&1 ||
+	env -u WORK_ENV HOME="$TEST_HOME" DOT_ENVIRONMENT="$1" DOT_OMARCHY_SKILLS="$TEST_HOME/omarchy" "$REPO_ROOT/script/skills/setup.sh" >/dev/null 2>&1 ||
 		fail "setup.sh exited non-zero in $1 mode"
 }
 
@@ -52,6 +55,18 @@ done
 [ -f "$TEST_HOME/.claude/skills/win11-vm/SKILL.md" ] || fail "win11-vm missing in personal mode"
 echo "✓ switching to personal removes nest-* skills; personal-only skills synced"
 
+# Omarchy ships a diagnose-crash too: the local copy wins, with no stray link inside it; other Omarchy skills link.
+run_setup personal
+dc="$TEST_HOME/.agents/skills/diagnose-crash"
+[ -d "$dc" ] && [ ! -L "$dc" ] || fail "local diagnose-crash replaced by Omarchy's in personal mode"
+[ -e "$dc/diagnose-crash" ] && fail "stray Omarchy link left inside the local diagnose-crash"
+diff -q "$REPO_ROOT/configs/skills/diagnose-crash/SKILL.md" "$dc/SKILL.md" >/dev/null || fail "diagnose-crash is not the local copy"
+[ -L "$TEST_HOME/.agents/skills/omarchy" ] || fail "Omarchy's omarchy skill not linked"
+seed_home
+run_setup work
+[ -L "$TEST_HOME/.agents/skills/diagnose-crash" ] || fail "Omarchy's diagnose-crash not linked when the local one is skipped (work)"
+echo "✓ one diagnose-crash per mode: local wins on personal, Omarchy's on work"
+
 # ~/.agents linked into the repo (the old layout): refuse, and write nothing into the working tree.
 rm -rf "$TEST_HOME"
 mkdir -p "$TEST_HOME"
@@ -64,4 +79,4 @@ fi
 [ -d "$TEST_HOME/.claude/skills" ] && fail "setup.sh linked farms before refusing"
 echo "✓ refuses to sync when ~/.agents resolves inside the repo"
 
-echo "All 5 tests passed"
+echo "All 6 tests passed"
