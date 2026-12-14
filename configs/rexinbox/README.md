@@ -33,11 +33,30 @@ Tickets with a live tab come first, then resumable ones, then the rest by workfl
 the sessions you can resume, with their `last_state` in Note.
 
 Cost is an estimate (`~$`), priced by `configs/ai-stats/ai_stats.py`. A session's cost is its transcript plus its
-subagent transcripts in `~/.claude/projects`. A ticket's **Cost est.** is the lifetime total over every session
-that worked on it, each counted once: the row's live and resumable sessions, plus any transcript whose project-dir
-slug (the worktree) or dominant recorded `gitBranch` carries the ticket id (`nes-1234` in any case; `nes-12` does
-not match `nes-1234`), whether or not a tab is open. The branch is sampled (16 chunks of 16 KB per transcript) and
-cached with the cost in `~/.cache/rexinbox/scan.json`, keyed by mtime and size, so only the first refresh is slow.
+subagent transcripts in `~/.claude/projects`. A ticket's **Cost est.** is its lifetime total from the shared cost
+attribution below, the same number `rexinbox cost` and the cost report show.
+
+### Cost attribution
+
+One background job, `rexinbox-data scan`, reads every transcript (subagents included), counts each reply once
+across all files (a resumed or forked session repeats earlier replies; the oldest file wins) and allocates each
+session's cost, per cwd + branch + UTC day, to the first that applies:
+
+1. a ticket id in the worktree name (`…/.worktrees/nes-1234-x` or `.claude/worktrees/`)
+2. a ticket id in the branch
+3. the ticket in the title of the pull request on that branch (from `gh pr list`: yours in each repo, plus anyone's
+   since the oldest transcript; cached a day in `~/.cache/rexinbox/pr-branches.json`)
+4. on a generic branch (`main`, `stg`, `release/*`, `HEAD`): the ticket the worktree's other sessions worked on, else
+   the ticket the session's prompts mostly name
+5. otherwise a work item: the first rule in `$REXINBOX_HOME/work-items.json` (`{"rules": [[label, regex], …],
+   "multi": label}`) matching the cwd, branch, project dir or first prompt, then its branches and skills; `multi` when
+   the prompts name four or more tickets; else `Other / ad hoc`
+
+Ticket ids count only for team keys seen in your Linear tickets, with 3–5 digits (`NES-1234` the placeholder is
+ignored). Prompts are read only for ticket ids and which rules the first one matches; no prompt text is stored.
+Results: per-file cache `~/.cache/rexinbox/transcripts.json` (by mtime, size, price table and rules), then
+`cost.json` and `usage-weeks.json`. The scan runs at most every `REXINBOX_USAGE_REFRESH` seconds; an unchanged
+transcript is not reread.
 
 When a scanned transcript uses a model priced only by a family entry (`claude-opus`, `claude-sonnet`,
 `claude-haiku`, `claude-fable`, `claude-mythos`) or by none, the header adds `⚠ priced by fallback: claude-opus-6`
@@ -48,7 +67,7 @@ When rexinbox starts inside Rex (`REX_BLOCK` set) it renames its own block to `r
 ## Keys
 
 `↑↓`/`jk` move · `Enter` or a click opens (focus the tab, or resume) · `Tab` or a click on the tab
-names switches view · `r` refreshes now (Linear included) · `p` marks or unmarks ▲ Priority on the selected row · `P` pins or unpins its ticket's project · `s` turns auto-sort on or off · `q` quits.
+names switches view (Tickets, Sessions, Needs you, Throughput) · `r` refreshes now (Linear included) · `p` marks or unmarks ▲ Priority on the selected row · `P` pins or unpins its ticket's project · `s` turns auto-sort on or off · `q` quits.
 
 ## Config
 
@@ -66,6 +85,10 @@ names switches view · `r` refreshes now (Linear included) · `p` marks or unmar
 | `REXINBOX_SORT_STATES` | `In Progress,In Review,Acceptance Testing on TST,Acceptance Testing on STG` | Status sessions are made in this order; other statuses follow |
 | `REXINBOX_ALIASES` | `open-sessions=open,esc-migration=esc,3d-blender=blender,claude-audits=audits,backup-exclusions=backup,resume-in-progress=resume,claude-refresh=refresh` | Short names for `◆` orchestrator tabs (default: the run slug) |
 | `REXINBOX_SORT_EXCLUDE` | | Comma-separated window or session labels, or id suffixes, that are never renamed or moved |
+| `REXINBOX_THROUGHPUT_WEEKS` | `26` | ISO weeks shown in Throughput |
+| `REXINBOX_THROUGHPUT_REFRESH` | `86400` | Seconds the done-tickets answer is reused (`r` refetches) |
+| `REXINBOX_USAGE_REFRESH` | `900` | Seconds before transcripts are rescanned in the background (cost attribution and weekly usage) |
+| `REXINBOX_PR_REPOS` | | Comma-separated `owner/repo` list for the branch → PR title map; default: every repo your Linear tickets link a PR in |
 | `REXINBOX_AUTOSORT` | | `0`/`off` or `1`/`on`; overrides the saved `s` toggle (`~/.cache/rexinbox/autosort`, default on) |
 
 Without a Linear key the Tickets view is empty and the bar says why. Everything else keeps working.
@@ -85,6 +108,40 @@ One view for everything waiting on you, grouped by session (same order as Sessio
 Inbox lines may end ` · @<local ISO minute>` (for example `· @2026-12-10T08:30`). The stamp is not shown; the item shows its age (`5h`, `3d`) instead, and items are listed oldest first, with undated lines (the old backlog) before dated ones. An inbox line whose ticket ids are all completed or canceled in Linear is hidden (display only; `inbox.md` is never written). Tickets outside your assigned list are looked up in one Linear query and cached in `~/.cache/rexinbox/ticket-states.json`. A run's `status.md` first line may be `<phase> · <local ISO minute>`; that time is used for staleness instead of the file's mtime.
 
 A rexorch question that repeats an inbox line (same ticket, most words shared) shows once, as `inbox+rexorch`, and is answered through rexorch. Picker detection is read-only: it captures the last lines of Claude tabs that aren't busy, requires the picker's own hint line (`… Enter to select · Esc to cancel`) at the bottom, and caches each tab's answer for 60 s. `REXORCH_HOME` overrides `~/.rex-orchestrator`.
+
+## Throughput
+
+Are more tickets getting done? One row per ISO week (Monday start, local time), oldest first, the running week last
+and marked `so far`:
+
+| Cell | From |
+|---|---|
+| Done + bar | Your tickets that reached a status of Linear type `completed` that week, by `completedAt`. On the NES team that is only **Done**; Post Release and Acceptance Testing are `started`, so they don't count. Bars scale to the busiest week |
+| `┃` / 4-wk avg | Mean of the four complete weeks ending there; the running week shows the four before it (the pace to beat) |
+| Cost, Tokens | Claude Code transcripts in `~/.claude/projects` (subagents included), priced by `ai_stats.cost_usd`, from the same scan as the cost attribution (each reply once) |
+| `/t` | Cost and tokens per ticket done that week |
+| In/out, Cache | Fresh input, output, cache write (`cw`) and cache read (`cr`) tokens |
+| Models | Share of the week's tokens per model family (opus, sonnet, haiku, …) |
+
+The line under the title compares this month so far (with its pace) to each of the three months before. Done moves
+come in release batches, so a week's count follows the release cadence more than the day work finished.
+
+Transcripts only reach back as far as Claude Code keeps them: weeks before the oldest one say `no data`, and the week
+it starts in shows `≥` (a lower bound). The first scan of every transcript runs in the background (`rexinbox-data scan`, saved every 1000 files, so an
+interrupted scan resumes) and the cells say `scanning…` until it ends. Later scans only reread transcripts that
+changed.
+
+## Commands
+
+One command; every subcommand reads the same functions as its view, so the numbers match:
+
+| Command | |
+|---|---|
+| `rexinbox` | the TUI |
+| `rexinbox priority add\|rm\|ls <TICKET\|window id\|here>` | mark ▲ Priority and move that tab now |
+| `rexinbox throughput [--weeks N] [--json] [--refresh]` | the Throughput view as a terminal chart |
+| `rexinbox cost [--by ticket\|item\|week] [--json] [--full]` | the cost attribution; `--full` is everything the cost report reads |
+| `rexinbox needs [--json]` | the Needs you list |
 
 ## Naming and placement
 

@@ -13,10 +13,15 @@ usage: rexinbox-data json [--linear]        snapshot of tickets, tabs and resuma
        rexinbox-data reply ID TEXT          type "ID: TEXT" into main's pane, without Enter
        rexinbox-data dismiss CLAUDE_SESSION hide a closed session for good
        rexinbox-data open URL               open a URL on the Rex client's machine
+       rexinbox-data throughput [--json] [--refresh]   tickets done, Claude tokens and cost per ISO week
+       rexinbox-data cost [--by ticket|item|week] [--json] [--full]   what each ticket, work item or week cost
+       rexinbox-data scan                   rescan changed transcripts and redo the cost attribution (background job)
 """
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -24,7 +29,7 @@ import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -327,24 +332,24 @@ def cached_linear(force=False):
     return tickets, err
 
 
-def fetch_linear():
-    """Return (tickets, error). Tickets are the assignee's open issues; 'me' means the API key's user."""
+def linear_nodes(filter_gql, filter_vars, variables, fields, pages=10):
+    """(nodes, error) of the assignee's issues matching filter_gql; 'me' means the API key's user."""
     key = linear_key()
     if not key:
         return [], f"no LINEAR_API_KEY (env or {ENV_FILE})"
     if ASSIGNEE in ("", "me", "viewer"):
-        query = f"query($after: String, $types: [String!]) {{ viewer {{ assignedIssues(first: 100, after: $after, filter: {{{STATE_FILTER}}}) " \
-                f"{{ nodes {{ {ISSUE_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }} }}"
-        path, variables = ("viewer", "assignedIssues"), {"types": STATE_TYPES}
+        query = f"query($after: String, {filter_vars}) {{ viewer {{ assignedIssues(first: 100, after: $after, filter: {{{filter_gql}}}) " \
+                f"{{ nodes {{ {fields} }} pageInfo {{ hasNextPage endCursor }} }} }} }}"
+        path = ("viewer", "assignedIssues")
     else:
         by = "email" if "@" in ASSIGNEE else "id"
-        query = f"query($after: String, $a: {"ID" if by == "id" else "String"}, $types: [String!]) {{ issues(first: 100, after: $after, " \
-                f"filter: {{assignee: {{{by}: {{eq: $a}}}}, {STATE_FILTER}}}) " \
-                f"{{ nodes {{ {ISSUE_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }}"
-        path, variables = ("issues",), {"a": ASSIGNEE, "types": STATE_TYPES}
+        query = f"query($after: String, $a: {"ID" if by == "id" else "String"}, {filter_vars}) {{ issues(first: 100, after: $after, " \
+                f"filter: {{assignee: {{{by}: {{eq: $a}}}}, {filter_gql}}}) " \
+                f"{{ nodes {{ {fields} }} pageInfo {{ hasNextPage endCursor }} }} }}"
+        path, variables = ("issues",), {**variables, "a": ASSIGNEE}
     nodes, after = [], None
     try:
-        for _ in range(10):
+        for _ in range(pages):
             body = json.dumps({"query": query, "variables": {**variables, "after": after}}).encode()
             req = urllib.request.Request("https://api.linear.app/graphql", body,
                                          {"Authorization": key, "Content-Type": "application/json"})
@@ -361,6 +366,14 @@ def fetch_linear():
             after = page["pageInfo"]["endCursor"]
     except Exception as e:  # network, auth, schema: show it, keep the Rex side working
         return [], f"Linear: {type(e).__name__}"
+    return nodes, None
+
+
+def fetch_linear():
+    """Return (tickets, error): the assignee's issues in REXINBOX_LINEAR_STATES."""
+    nodes, err = linear_nodes(STATE_FILTER, "$types: [String!]", {"types": STATE_TYPES}, ISSUE_FIELDS)
+    if err:
+        return [], err
     tickets = []
     for n in nodes:
         prs, pr_urls = [], {}
@@ -376,6 +389,563 @@ def fetch_linear():
                         "labels": [[lb["name"], lb.get("color") or ""] for lb in (n.get("labels") or {}).get("nodes") or []],
                         "project": n.get("project"), "pr_urls": pr_urls, "ac": acceptance_criteria(n.get("description"))})
     return tickets, None
+
+
+
+THROUGHPUT_WEEKS = int(os.environ.get("REXINBOX_THROUGHPUT_WEEKS", "26"))
+THROUGHPUT_REFRESH = int(os.environ.get("REXINBOX_THROUGHPUT_REFRESH", "86400"))
+DONE_STATE = "Done"
+
+
+def fetch_done(weeks=THROUGHPUT_WEEKS):
+    """(done, error): the assignee's tickets that reached a completed-type status (the NES team has one, Done)
+    since the Monday of the oldest week shown, or the first of the month three months back if that is older."""
+    days = max((weeks + 4) * 7 + 7, 130)
+    nodes, err = linear_nodes('completedAt: {gte: $since}, state: {type: {eq: "completed"}}', "$since: DateTimeOrDuration",
+                              {"since": f"-P{days}D"}, "identifier title completedAt", pages=20)
+    return [{"id": n["identifier"], "title": n["title"], "done": n["completedAt"]} for n in nodes if n.get("completedAt")], err
+
+
+def cached_done(force=False, weeks=THROUGHPUT_WEEKS):
+    path = CACHE / "done.json"
+    key = [ASSIGNEE, max(weeks, THROUGHPUT_WEEKS)]
+    try:
+        hit = json.loads(path.read_text())
+        if not force and time.time() - hit["at"] < THROUGHPUT_REFRESH and hit.get("query") == key:
+            return hit["done"], hit.get("error")
+    except (OSError, ValueError, KeyError):
+        hit = None
+    done, err = fetch_done(key[1])
+    if err and hit and hit.get("done"):
+        return hit["done"], err
+    CACHE.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".done.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"at": time.time(), "query": key, "done": done, "error": err}))
+    os.replace(tmp, path)
+    return done, err
+
+
+def local_day(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().date()
+
+
+def weekly_done(done, today, weeks=THROUGHPUT_WEEKS):
+    """[(monday, [ticket ids])] for the last `weeks` ISO weeks, oldest first; the last one is this week."""
+    this = today - timedelta(days=today.weekday())
+    out = {this - timedelta(weeks=i): [] for i in range(weeks - 1, -1, -1)}
+    for t in done:
+        day = local_day(t["done"])
+        monday = day - timedelta(days=day.weekday())
+        if monday in out:
+            out[monday].append(t["id"])
+    return list(out.items())
+
+
+def trailing_avg(counts, n=4):
+    """Per week, the mean of the n complete weeks ending there. The last week is still running, so it gets
+    the mean of the n weeks before it: the pace to beat. None until n weeks of history exist."""
+    out = []
+    for i in range(len(counts)):
+        end = i if i == len(counts) - 1 else i + 1
+        window = counts[max(0, end - n):end]
+        out.append(sum(window) / n if len(window) == n else None)
+    return out
+
+
+def month_compare(done, today):
+    """This month so far against each of the three months before it."""
+    def month(back):
+        y, m = divmod(today.year * 12 + today.month - 1 - back, 12)
+        return y, m + 1
+    counts = Counter((d.year, d.month) for d in (local_day(t["done"]) for t in done))
+    now = month(0)
+    prior = [month(b) for b in (3, 2, 1)]
+    avg = sum(counts[m] for m in prior) / 3
+    days = (date(*month(-1), 1) - date(*now, 1)).days
+    pace = counts[now] * days / today.day
+    name = lambda m: date(*m, 1).strftime("%b")
+    return (f"{name(now)} so far: {counts[now]} (day {today.day} of {days}, on pace for {pace:.0f})  ·  "
+            + "  ".join(f"{name(m)} {counts[m]}" for m in prior) + f"  ·  3-month avg {avg:.0f}/month")
+
+
+def throughput(today=None, force=False, refresh_usage=True, weeks=THROUGHPUT_WEEKS):
+    """Per ISO week: tickets done, the trailing average, and the week's Claude tokens and cost (None for a week
+    the transcripts don't reach; "usage" is None while the first transcript scan runs)."""
+    today = today or datetime.now().astimezone().date()
+    done, err = cached_done(force, weeks)
+    history = weekly_done(done, today, weeks + 4)
+    avgs = trailing_avg([len(ids) for _, ids in history])[4:]
+    weeks = history[4:]
+    usage = weekly_usage(refresh_usage)
+    out = []
+    for i, ((m, ids), a) in enumerate(zip(weeks, avgs)):
+        state, kinds, cost, fams = week_usage(usage, m)
+        tokens = sum(kinds) if kinds else None
+        out.append({"monday": m.isoformat(), "iso_week": m.isocalendar().week, "done": len(ids), "tickets": ids,
+                    "avg4": a, "partial": i == len(weeks) - 1, "usage": state, "cost": cost, "tokens": tokens,
+                    "kinds": dict(zip(KINDS, kinds)) if kinds else None, "models": dict(fams.most_common()),
+                    "cost_per_done": cost / len(ids) if cost is not None and ids else None,
+                    "tokens_per_done": tokens / len(ids) if tokens is not None and ids else None})
+    return {"weeks": out, "compare": month_compare(done, today), "error": err,
+            "usage": None if usage is None else {"at": usage["at"], "first": usage["first"]}}
+
+
+
+TRANSCRIPTS = CACHE / "transcripts.json"
+USAGE_WEEKS = CACHE / "usage-weeks.json"
+COST = CACHE / "cost.json"
+PR_BRANCHES = CACHE / "pr-branches.json"
+SCAN_LOCK = CACHE / "scan.pid"
+USAGE_TTL = int(os.environ.get("REXINBOX_USAGE_REFRESH", "900"))
+PR_TTL_BRANCHES = 86400
+PR_REPOS = [r.strip() for r in os.environ.get("REXINBOX_PR_REPOS", "").split(",") if r.strip()]
+WORK_ITEMS = HOME / "work-items.json"
+KINDS = ("input", "output", "cache_write", "cache_read")
+GENERIC_BRANCH = re.compile(r"^(release/.*|main|stg|HEAD|)$")
+PROMPT_ID_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]{1,9})-(\d{2,5})\b")
+WORKTREE_RE = re.compile(r"/\.(?:claude/)?worktrees/([^/]+)")
+WORKTREE_ROOT_RE = re.compile(r"(.*?/\.(?:claude/)?worktrees/[^/]+)")
+OTHER_ITEM = "Other / ad hoc"
+
+
+def monday_of(day):
+    return day - timedelta(days=day.weekday())
+
+
+def work_items():
+    """(rules, multi label, tag) from $REXINBOX_HOME/work-items.json: {"rules": [[label, regex], ...], "multi": label}.
+    A session with no ticket gets the first rule that matches its cwd, branch, project dir or first prompt, then its
+    branches and skills; "multi" is for one that names four or more tickets in its prompts."""
+    try:
+        cfg = json.loads(WORK_ITEMS.read_text())
+    except (OSError, ValueError):
+        cfg = {}
+    raw = cfg.get("rules") or []
+    return [(label, re.compile(rx)) for label, rx in raw], cfg.get("multi"), repr(raw)
+
+
+def user_text(msg):
+    c = msg.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def scan_transcript(p, rules):
+    """What every cost view needs from one transcript, and no prompt text: each reply's tokens and cost (priced by
+    ai_stats.cost_usd; a streamed reply repeats its usage, the largest copy counts) with its cwd and branch, the
+    ticket-like ids its prompts mention, which work-item rules its first prompt matches, skills and agent types."""
+    replies, models, locs = {}, [], []
+    ids, branches, skills, agents = Counter(), Counter(), Counter(), Counter()
+    first_rules = None
+    with open(p, errors="replace") as f:
+        for raw in f:
+            if '"usage"' not in raw and '"type":"user"' not in raw and '"tool_use"' not in raw:
+                continue
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(e, dict):
+                continue
+            if e.get("gitBranch"):
+                branches[e["gitBranch"]] += 1
+            m = e.get("message") if isinstance(e.get("message"), dict) else {}
+            u, model, ts = m.get("usage"), m.get("model") or "", e.get("timestamp")
+            if isinstance(u, dict) and model.startswith("claude") and ts:
+                try:
+                    at = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    continue
+                key = hashlib.blake2b(f"{m.get('id')}:{e.get('requestId')}".encode(), digest_size=8).hexdigest()
+                cw = u.get("cache_creation_input_tokens") or 0
+                kinds = [u.get("input_tokens") or 0, u.get("output_tokens") or 0, cw, u.get("cache_read_input_tokens") or 0]
+                old = replies.get(key)
+                if old is None or sum(kinds) > sum(old[3:7]):
+                    loc = f"{e.get('cwd') or ''}\t{e.get('gitBranch') or ''}"
+                    if model not in models:
+                        models.append(model)
+                    if loc not in locs:
+                        locs.append(loc)
+                    replies[key] = [at, models.index(model), locs.index(loc), *kinds, ai_stats.cost_usd(model, u)]
+            if m.get("role") == "user" and e.get("type") == "user" and not e.get("isMeta"):
+                text = user_text(m)
+                if text and not text.startswith("<local-command"):
+                    ids.update(f"{k.upper()}-{n}" for k, n in PROMPT_ID_RE.findall(text))
+                    if first_rules is None and not text.startswith("<system-reminder"):
+                        head = " ".join(text.split())[:300].lower()
+                        first_rules = [i for i, (_, rx) in enumerate(rules) if rx.search(head)]
+            if isinstance(m.get("content"), list):
+                for b in m["content"]:
+                    if isinstance(b, dict) and b.get("type") == "tool_use":
+                        inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                        if b.get("name") == "Skill" and inp.get("skill"):
+                            skills[str(inp["skill"])] += 1
+                        if b.get("name") in ("Agent", "Task"):
+                            agents[str(inp.get("subagent_type") or "general")] += 1
+    rel = p.relative_to(PROJECTS).parts
+    sub = "subagents" in rel
+    return {"proj": rel[0], "session": rel[1] if sub else p.stem, "sub": sub, "replies": replies, "models": models,
+            "locs": locs, "ids": dict(ids), "rules": first_rules, "branches": dict(branches), "skills": dict(skills),
+            "agents": dict(agents), "first": min((r[0] for r in replies.values()), default=None)}
+
+
+def save_json(data, path):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+
+
+def ticket_keys():
+    """Team keys (NES, …) from the cached Linear answers: only ids with these keys count as tickets."""
+    keys = set()
+    for path, field in ((CACHE / "linear.json", "tickets"), (CACHE / "done.json", "done")):
+        try:
+            keys |= {t["id"].split("-")[0] for t in json.loads(path.read_text()).get(field) or []}
+        except (OSError, ValueError, KeyError, AttributeError):
+            pass
+    return keys
+
+
+def pr_repos():
+    """REXINBOX_PR_REPOS, else every owner/repo your Linear tickets link a pull request in."""
+    if PR_REPOS:
+        return PR_REPOS
+    repos = set()
+    for path, field in ((CACHE / "linear.json", "tickets"), (CACHE / "done.json", "done")):
+        try:
+            for t in json.loads(path.read_text()).get(field) or []:
+                for url in list((t.get("pr_urls") or {}).values()) + (t.get("pr_links") or []):
+                    if m := re.search(r"github\.com/([^/]+/[^/]+)/pull/", url):
+                        repos.add(m.group(1))
+        except (OSError, ValueError, AttributeError):
+            pass
+    return sorted(repos)
+
+
+def pr_branches(since_day, force=False):
+    """Pull requests (number, title, head branch, state) to map a branch to the ticket its PR title names: yours in
+    each repo, plus anyone's opened since `since_day`. From gh, cached a day; a gh failure keeps the last answer."""
+    try:
+        hit = json.loads(PR_BRANCHES.read_text())
+    except (OSError, ValueError):
+        hit = None
+    repos = pr_repos()
+    if hit and not force and time.time() - hit["at"] < PR_TTL_BRANCHES and hit.get("repos") == repos:
+        return hit["prs"]
+    prs, ok = [], bool(repos)
+    fields = "number,title,headRefName,state"
+    for repo in repos:
+        for extra in (["--author", "@me", "--limit", "1500"], ["--limit", "3000", "--search", f"created:>={since_day}"]):
+            out = sh("gh", "pr", "list", "-R", repo, "--state", "all", "--json", fields, *extra, timeout=120)
+            try:
+                prs += [{**pr, "repo": repo} for pr in json.loads(out)]
+            except ValueError:
+                ok = False
+    if not ok and hit:
+        return hit["prs"]
+    save_json({"at": time.time(), "repos": repos, "prs": prs}, PR_BRANCHES)
+    return prs
+
+
+def attribute(files, keys, prs, rules, multi):
+    """Fold the scanned transcripts into sessions (each reply counted once, across all files) and allocate each
+    session's cost, per cwd + branch + day, to a ticket or a work item:
+    worktree name → branch → the ticket in the title of the PR on that branch → for a generic branch (main,
+    release/*), the ticket the worktree's other sessions worked on, else the ticket the prompts mostly name →
+    the first matching work-item rule (`multi` when the prompts name four or more tickets) → "Other / ad hoc"."""
+    key_re = re.compile(rf"({'|'.join(sorted(map(re.escape, keys)))})-?(\d{{3,5}})", re.I) if keys else None
+
+    def tid(text):
+        m = key_re.search(text or "") if key_re else None
+        return f"{m.group(1).upper()}-{int(m.group(2))}" if m else None
+
+    def worktree(cwd):
+        m = WORKTREE_RE.search(cwd or "")
+        return m.group(1) if m else ""
+
+    def wtroot(cwd):
+        m = WORKTREE_ROOT_RE.match(cwd or "")
+        return m.group(1) if m else cwd
+
+    branch_ticket = {}
+    for pr in prs:
+        if t := tid(pr["title"]) or tid(pr["headRefName"]):
+            branch_ticket.setdefault(pr["headRefName"], t)
+
+    seen, S, weeks, first = set(), {}, {}, None
+    for f in sorted(files.values(), key=lambda f: (f["sub"], f["first"] if f["first"] is not None else float("inf"))):
+        s = S.setdefault(f["session"], {"proj": f["proj"], "files": 0, "subfiles": 0, "cost": 0.0, "sub_cost": 0.0,
+                                        "models": Counter(), "msgs": 0, "first": None, "last": None, "loc": Counter(),
+                                        "branches": Counter(), "ids": Counter(), "rules": None, "skills": Counter(),
+                                        "agents": Counter()})
+        s["files"] += 1
+        s["subfiles"] += f["sub"]
+        if not f["sub"]:
+            s["branches"].update(f["branches"])
+            s["ids"].update(f["ids"])
+            if s["rules"] is None:
+                s["rules"] = f["rules"]
+        elif not s["branches"]:
+            s["branches"].update(f["branches"])
+        s["skills"].update(f["skills"])
+        s["agents"].update(f["agents"])
+        for key, (at, mi, li, inp, out, cw, cr, cost) in f["replies"].items():
+            if key in seen:
+                continue
+            seen.add(key)
+            model = f["models"][mi]
+            s["cost"] += cost
+            s["sub_cost"] += cost if f["sub"] else 0.0
+            s["models"][model] += cost
+            s["msgs"] += 1
+            s["first"] = at if s["first"] is None else min(s["first"], at)
+            s["last"] = at if s["last"] is None else max(s["last"], at)
+            s["loc"][f"{f['locs'][li]}\t{datetime.fromtimestamp(at, timezone.utc).date().isoformat()}"] += cost
+            first = at if first is None else min(first, at)
+            row = weeks.setdefault(monday_of(datetime.fromtimestamp(at).date()).isoformat(), {}).setdefault(model, [0, 0, 0, 0, 0.0])
+            for i, v in enumerate((inp, out, cw, cr, cost)):
+                row[i] += v
+
+    by_wt = {}
+    for s in S.values():
+        for loc, cost in s["loc"].items():
+            cwd, br, _ = loc.split("\t")
+            if (t := tid(br) or branch_ticket.get(br)) and worktree(cwd):
+                by_wt.setdefault(wtroot(cwd), Counter())[t] += cost
+
+    def item(primary, prompt_rules, secondary):
+        for i, (label, rx) in enumerate(rules):
+            if rx.search(primary) or i in prompt_rules:
+                return label
+        for label, rx in rules:
+            if rx.search(secondary):
+                return label
+        return OTHER_ITEM
+
+    alloc = []
+    for sid, s in S.items():
+        pid = Counter({k: v for k, v in s["ids"].items() if k.split("-")[0] in keys and not k.endswith("-1234")})
+        top, total = pid.most_common(), sum(pid.values())
+        prompt_ticket = top[0][0] if top and (len(top) == 1 or top[0][1] >= 0.5 * total) else None
+        many = not prompt_ticket and len([k for k, v in top if v >= 2]) >= 4
+        secondary = " ".join(list(s["branches"]) + list(s["skills"])).lower()
+        for loc, cost in s["loc"].items():
+            cwd, br, day = loc.split("\t")
+            t, how = tid(worktree(cwd)), "worktree"
+            if not t:
+                t, how = tid(br), "branch"
+            if not t and br in branch_ticket:
+                t, how = branch_ticket[br], "branch→PR title"
+            if not t and GENERIC_BRANCH.match(br) and worktree(cwd) and by_wt.get(wtroot(cwd)):
+                t, how = by_wt[wtroot(cwd)].most_common(1)[0][0], "worktree's branch"
+            if not t and GENERIC_BRANCH.match(br) and prompt_ticket:
+                t, how = prompt_ticket, "prompt"
+            if t:
+                alloc.append({"session": sid, "kind": "ticket", "key": t, "cost": cost, "method": how, "day": day})
+                continue
+            primary = " ".join([cwd, "" if GENERIC_BRANCH.match(br) else br, s["proj"]]).lower()
+            label = item(primary, s["rules"] or [], secondary)
+            if label == OTHER_ITEM and many and multi:
+                label = multi
+            alloc.append({"session": sid, "kind": "item", "key": label, "cost": cost, "method": "rules", "day": day})
+
+    groups = {"ticket": {}, "item": {}}
+    for a in alloc:
+        g = groups[a["kind"]].setdefault(a["key"], {"cost": 0.0, "sessions": Counter(), "days": Counter(), "methods": Counter()})
+        g["cost"] += a["cost"]
+        g["sessions"][a["session"]] += a["cost"]
+        g["days"][a["day"]] += a["cost"]
+        g["methods"][a["method"]] += a["cost"]
+    iso = lambda at: datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z") if at else None
+    sessions = {sid: {**{k: v for k, v in s.items() if k not in ("loc", "branches", "ids", "rules")},
+                      "first": iso(s["first"]), "last": iso(s["last"])} for sid, s in S.items() if s["msgs"]}
+    cost = {"at": time.time(), "total": sum(s["cost"] for s in S.values()),
+            "tickets": groups["ticket"], "items": groups["item"], "sessions": sessions, "alloc": alloc}
+    return cost, {"at": time.time(), "first": first, "weeks": weeks}
+
+
+def scan_all():
+    """Rescan transcripts that changed (cached per file by mtime, size, price table and work-item rules; saved as
+    it goes, so an interrupted first scan resumes), then rewrite the weekly usage and the cost attribution."""
+    rules, multi, rules_tag = work_items()
+    try:
+        files = json.loads(TRANSCRIPTS.read_text())
+    except (OSError, ValueError):
+        files = {}
+    seen, dirty = set(), 0
+    for p in PROJECTS.glob("**/*.jsonl"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        key, sig = str(p), [st.st_mtime_ns, st.st_size, PRICE_TAG, rules_tag]
+        seen.add(key)
+        if (files.get(key) or {}).get("sig") != sig:
+            try:
+                files[key] = {**scan_transcript(p, rules), "sig": sig}
+            except Exception:
+                continue
+            dirty += 1
+            if dirty % 1000 == 0:
+                save_json(files, TRANSCRIPTS)
+    files = {k: v for k, v in files.items() if k in seen}
+    if dirty or not TRANSCRIPTS.exists():
+        save_json(files, TRANSCRIPTS)
+    firsts = [f["first"] for f in files.values() if f["first"] is not None]
+    since = datetime.fromtimestamp(min(firsts)).date().replace(day=1).isoformat() if firsts else date.today().isoformat()
+    cost, usage = attribute(files, ticket_keys(), pr_branches(since), rules, multi)
+    save_json(usage, USAGE_WEEKS)
+    save_json(cost, COST)
+    return cost, usage
+
+
+def refreshing():
+    try:
+        os.kill(int(SCAN_LOCK.read_text()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def start_scan():
+    """One background `rexinbox-data scan` at a time."""
+    if ai_stats is None or refreshing():
+        return
+    CACHE.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "scan"], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    SCAN_LOCK.write_text(str(proc.pid))
+
+
+_cached_reads = {}
+
+
+def cached_read(path, refresh=True):
+    """A scan result, parsed once per change; a stale or missing one starts a background scan. None until the first
+    scan ends."""
+    try:
+        mtime = path.stat().st_mtime_ns
+    except OSError:
+        mtime = None
+    if mtime is not None and _cached_reads.get(path, (None,))[0] != mtime:
+        try:
+            _cached_reads[path] = (mtime, json.loads(path.read_text()))
+        except (OSError, ValueError):
+            _cached_reads.pop(path, None)
+    hit = _cached_reads.get(path, (None, None))[1] if mtime is not None else None
+    if refresh and (hit is None or time.time() - hit["at"] > USAGE_TTL):
+        start_scan()
+    return hit
+
+
+def weekly_usage(refresh=True):
+    return cached_read(USAGE_WEEKS, refresh)
+
+
+def ticket_costs(refresh=True):
+    """{ticket: lifetime cost} from the shared attribution: the Tickets Cost column, `rexinbox cost` and the cost
+    report all read this."""
+    cost = cached_read(COST, refresh)
+    return None if cost is None else {k: v["cost"] for k, v in cost["tickets"].items()}
+
+
+def cost_cli(argv):
+    """`rexinbox cost`: the shared attribution as a table, or JSON (`--full` is everything the cost report reads)."""
+    by = argv[argv.index("--by") + 1] if "--by" in argv[:-1] else "ticket"
+    if by not in ("ticket", "item", "week"):
+        print("usage: rexinbox cost [--by ticket|item|week] [--json] [--full]")
+        return 2
+    cost, usage = cached_read(COST), cached_read(USAGE_WEEKS)
+    if cost is None or usage is None:
+        print("scanning transcripts in the background (the first scan takes a while); run it again later")
+        return 1
+    if "--full" in argv:
+        json.dump(cost, sys.stdout)
+        return 0
+    if by == "week":
+        rows = {m: {"cost": sum(v[4] for v in models.values()), "tokens": sum(sum(v[:4]) for v in models.values())}
+                for m, models in sorted(usage["weeks"].items())}
+        if "--json" in argv:
+            json.dump(rows, sys.stdout)
+            return 0
+        for m, r in rows.items():
+            print(f"{m}  ${r['cost']:>9,.2f}  {fmt_tokens(r['tokens']):>6}")
+        return 0
+    group = cost["tickets" if by == "ticket" else "items"]
+    rows = {k: {"cost": g["cost"], "sessions": len(g["sessions"]), "active_days": len(g["days"]),
+                "first": min(g["days"]), "last": max(g["days"]), "method": max(g["methods"], key=g["methods"].get)}
+            for k, g in sorted(group.items(), key=lambda kv: -kv[1]["cost"])}
+    if "--json" in argv:
+        json.dump(rows, sys.stdout)
+        return 0
+    attributed = sum(g["cost"] for g in cost["tickets"].values())
+    print(f"total ${cost['total']:,.0f}  ·  tickets ${attributed:,.0f}  ·  no ticket ${cost['total'] - attributed:,.0f}")
+    for k, r in rows.items():
+        print(f"{k:<34} ${r['cost']:>9,.2f}  {r['sessions']:>3} sessions  {r['active_days']:>3} days  {r['first']}…{r['last']}  {r['method']}")
+    return 0
+
+
+def fmt_tokens(n):
+    for unit, size in (("B", 1e9), ("M", 1e6), ("k", 1e3)):
+        if n >= size:
+            return f"{n / size:.1f}{unit}" if n < size * 10 else f"{n / size:.0f}{unit}"
+    return str(int(n))
+
+
+def week_usage(usage, monday):
+    """(state, totals by kind, cost, {family: tokens}) for one week: "none" before the oldest transcript,
+    "partial" for the week it starts in, else "full"."""
+    first = usage.get("first") if usage else None
+    if first is None or monday + timedelta(days=7) <= datetime.fromtimestamp(first).date():
+        return "none", None, None, Counter()
+    state = "partial" if monday < datetime.fromtimestamp(first).date() else "full"
+    kinds, cost, fams = [0, 0, 0, 0], 0.0, Counter()
+    for model, vals in (usage["weeks"].get(monday.isoformat()) or {}).items():
+        for i in range(4):
+            kinds[i] += vals[i]
+        cost += vals[4]
+        fams[model.split("-")[1] if model.count("-") else model] += sum(vals[:4])
+    return state, kinds, cost, fams
+
+
+def usage_cells(w, scanning):
+    """Cost, $/done, tokens, tokens/done, the four token kinds and the model mix for one week's row."""
+    if scanning or w["usage"] == "none":
+        return [span("scanning…" if scanning else "no data", "dim")] + [[]] * 6
+    approx = "≥" if w["usage"] == "partial" else ""
+    k = w["kinds"]
+    mix = "  ".join(f"{fam} {n / w['tokens']:.0%}" for fam, n in w["models"].items() if w["tokens"] and n / w["tokens"] >= 0.01)
+    money = lambda v: f"${v:,.2f}" if v < 10 else f"${v:,.0f}"
+    return [span(f"{approx}{money(w['cost'])}"),
+            span(f"{money(w['cost_per_done'])}/t" if w["cost_per_done"] is not None else "", "cyan"),
+            span(f"{approx}{fmt_tokens(w['tokens'])}"),
+            span(f"{fmt_tokens(w['tokens_per_done'])}/t" if w["tokens_per_done"] is not None else "", "cyan"),
+            span(f"in {fmt_tokens(k['input'])} out {fmt_tokens(k['output'])}", "dim"),
+            span(f"cw {fmt_tokens(k['cache_write'])} cr {fmt_tokens(k['cache_read'])}", "dim"),
+            span(mix, "dim")]
+
+
+def throughput_rows(tp):
+    weeks = tp["weeks"]
+    top = max([w["done"] for w in weeks] + [w["avg4"] or 0 for w in weeks] + [1])
+    rows = [{"cells": [span("Tickets done per ISO week", "bold")
+                       + span(f"  status {DONE_STATE} · {len(weeks)} weeks · ┃ 4-week avg · Claude cost and tokens, /t per ticket done", "dim")],
+             "action": None, "header": True},
+            {"cells": [span(tp["compare"])], "action": None, "header": True}]
+    for w in weeks:
+        monday = date.fromisoformat(w["monday"])
+        rows.append({"cells": [span(f"W{w['iso_week']:02d}", "bold") + span(f" {monday:%b} {monday.day}", "dim"),
+                               span(str(w["done"]), "dim" if w["partial"] else ""), [],
+                               span(f"{w['avg4']:.1f}" if w["avg4"] is not None else "", "yellow"),
+                               *usage_cells(w, tp["usage"] is None),
+                               span("so far" if w["partial"] else "", "dim")],
+                     "bar": [w["done"], top, w["avg4"]], "action": None,
+                     "detail": " ".join(w["tickets"]), "gap": w is weeks[0]})
+    return rows
 
 
 def proc_env(pids):
@@ -497,64 +1067,6 @@ def usage_of(sid, cwd, used):
             last = hit["last"] if last is None else max(last, hit["last"])
         skills |= set(hit["skills"])
     return cost, first, last, skills
-
-
-def session_cost(main, used):
-    """Cost of one session: its transcript plus its subagent transcripts."""
-    files = [main, *sorted((main.parent / main.stem / "subagents").glob("*.jsonl"))]
-    return sum(h["cost"] for p in files if (h := file_usage(p, used)))
-
-
-BRANCH_RE = re.compile(rb'"gitBranch":"([^"]*)"')
-BRANCH_CHUNKS, BRANCH_CHUNK = 16, 16 * 1024
-
-
-def sampled(f, size):
-    """The file's bytes, or 16 evenly spaced 16 KB chunks of it: long sessions cross many branches, so the
-    first lines alone name the wrong one, and reading every transcript whole costs minutes."""
-    if size <= BRANCH_CHUNKS * BRANCH_CHUNK:
-        return [f.read()]
-    out = []
-    for i in range(BRANCH_CHUNKS):
-        f.seek(i * (size - BRANCH_CHUNK) // (BRANCH_CHUNKS - 1))
-        out.append(f.read(BRANCH_CHUNK))
-    return out
-
-
-def file_branch(p, used):
-    """The git branch most of a transcript's records name (sampled); cached by mtime and size."""
-    try:
-        st = p.stat()
-    except OSError:
-        return ""
-    sig, key = [st.st_mtime_ns, st.st_size, BRANCH_CHUNKS], str(p)
-    used.add(key)
-    entry = scan_cache().setdefault(key, {})
-    if entry.get("bsig") != sig:
-        try:
-            with open(p, "rb") as f:
-                seen = Counter(b for chunk in sampled(f, st.st_size) for b in BRANCH_RE.findall(chunk))
-        except OSError:
-            return ""
-        entry.update(bsig=sig, branch=seen.most_common(1)[0][0].decode("utf-8", "replace") if seen else "")
-    return entry["branch"]
-
-
-def ticket_transcripts(ids, used):
-    """{ticket id: [main transcripts]} for sessions whose project-dir slug (the worktree) or recorded
-    git branch names the ticket, whether or not a tab is open."""
-    found = {}
-    keys = {i.split("-")[0] for i in ids}
-    try:
-        dirs = [d for d in PROJECTS.iterdir() if d.is_dir()]
-    except OSError:
-        return found
-    for d in dirs:
-        by_dir = [t for t in tickets_in(d.name, keys) if t in ids]
-        for f in d.glob("*.jsonl"):
-            for tid in by_dir or [t for t in tickets_in(file_branch(f, used), keys) if t in ids]:
-                found.setdefault(tid, []).append(f)
-    return found
 
 
 def model_warning(used):
@@ -838,15 +1350,12 @@ def gather(tickets, deep=False):
         cands.sort(key=lambda c: (rank.get((c[1] or {}).get("state"), 1), -int(c[0])))
         return cands[0] if cands else None
 
-    on_disk = ticket_transcripts({t["id"] for t in tickets}, used) if deep and ai_stats else {}
     run_cost = {}
     for s in out_sessions:
         if s.orch:
             run_cost[s.orch] = run_cost.get(s.orch, 0.0) + s.cost
 
-    def lifetime_cost(tid, known):
-        mains = {m for s in known if (m := next(iter(transcripts(s.sid, s.cwd)), None))} | set(on_disk.get(tid, ()))
-        return sum(session_cost(m, used) for m in mains)
+    costs = ticket_costs() if deep else None
 
     rows = []
     for t in tickets:
@@ -870,7 +1379,7 @@ def gather(tickets, deep=False):
             "inbox": sum(any(n in l.lower() for n in needles) for l in inbox),
             "stage": next((s.stage for s in sess if s.stage), "") or next((s.stage for s in closed if s.stage), ""),
             "age": max((time.time() - s.started for s in sess if s.started), default=None),
-            "cost": lifetime_cost(tid, [*sess, *closed]),
+            "cost": (costs or {}).get(tid),
         })
     order = {"started": 0, "unstarted": 1, "triage": 2, "backlog": 3}
     rows.sort(key=lambda r: (not r["tabs"], not r["closed"], order.get(r["ticket"]["type"], 9),
@@ -1823,6 +2332,38 @@ def ticket_group_rank(state, ticket):
     return (1, ticket.get("position") or 0, 0)
 
 
+def needs_items(d, tickets, items=None, where=None, now=None):
+    """Everything waiting on you, deduped: open inbox lines (not those whose tickets all ended), rexorch questions
+    and demos, open pickers and stale runs. The Needs you view and `rexinbox needs` both list this."""
+    now = now or time.time()
+    if items is None:
+        items = parse_inbox(d["inbox_lines"])
+        where = map_inbox(items, d["tabs"], d["main_block"], d["keys"])
+    ticket_tab = lambda key: next((t for t in d["tabs"] if t.window_id and t.own_tickets == [key.upper()]), None)
+    dates = inbox_dates(d["inbox_lines"])
+    ended = ended_tickets({t for _, _, a in items for t in tickets_in(a, d["keys"])}, tickets)
+    inbox_items = []
+    for i, _, a in items:
+        ids = tickets_in(a, d["keys"])
+        if ids and all(t in ended for t in ids):
+            continue
+        inbox_items.append({"source": "inbox", "id": i, "reply": i, "text": a, "tab": where.get(i),
+                            "age": now - dates[i] if i in dates else None})
+    inbox_items = sort_inbox(inbox_items, dates)
+    others = rexorch_items() + picker_items(d["live"], d["block_tab"]) + stale_runs(now)
+    for it in others:
+        it["tab"] = d["block_tab"].get(it.get("block") or "") or (ticket_tab(it["ticket"]) if it.get("ticket") else None)
+        if it["source"] == "run":
+            it["tab"] = next((t for t in d["tabs"] if t.role == "orchestrator" and t.run == it["id"]), None)
+    return dedupe(inbox_items, others, d["keys"])
+
+
+def needs_json(needs):
+    def tab(t):
+        return {"session": t.session_id, "window": t.window_id, "label": t.label} if t else None
+    return [{k: (tab(v) if k == "tab" else v) for k, v in it.items()} for it in needs]
+
+
 def snapshot(force_linear=False):
     tickets, err = cached_linear(force_linear)
     d = gather(tickets, deep=True)
@@ -1958,23 +2499,7 @@ def snapshot(force_linear=False):
                           "detail": " · ".join(x for x in (tab.label, tid, next((c.stage for c in tab.claude if c.stage), "")) if x)})
 
     pr_of = {r["ticket"]["id"]: r["pr"][0] for r in d["tickets"] if r["pr"]}
-    ticket_tab = lambda key: next((t for t in d["tabs"] if t.window_id and t.own_tickets == [key.upper()]), None)
-    dates = inbox_dates(d["inbox_lines"])
-    ended = ended_tickets({t for _, _, a in items for t in tickets_in(a, d["keys"])}, tickets)
-    inbox_items = []
-    for i, _, a in items:
-        ids = tickets_in(a, d["keys"])
-        if ids and all(t in ended for t in ids):
-            continue
-        inbox_items.append({"source": "inbox", "id": i, "reply": i, "text": a, "tab": where.get(i),
-                            "age": now - dates[i] if i in dates else None})
-    inbox_items = sort_inbox(inbox_items, dates)
-    others = rexorch_items() + picker_items(d["live"], d["block_tab"]) + stale_runs(now)
-    for it in others:
-        it["tab"] = d["block_tab"].get(it.get("block") or "") or (ticket_tab(it["ticket"]) if it.get("ticket") else None)
-        if it["source"] == "run":
-            it["tab"] = next((t for t in d["tabs"] if t.role == "orchestrator" and t.run == it["id"]), None)
-    needs = dedupe(inbox_items, others, d["keys"])
+    needs = needs_items(d, tickets, items, where, now)
     nrows = needs_rows(needs, d["tabs"], main_tab, rank, by_id, pr_of, d["keys"])
 
     closed = sorted(d["closed"], key=lambda c: -(c.ended or c.started or 0))
@@ -1990,10 +2515,11 @@ def snapshot(force_linear=False):
                       "action": {"kind": "resume", "args": [c.sid]}, "dismiss": c.sid})
 
     live = sum(1 for tab in d["tabs"] if tab.claude)
+    tp = throughput(force=force_linear)
     return {
         "summary": f"{len(d['tickets'])} tickets  ·  {live} live sessions  ·  {len(closed)} resumable  ·  {d['inbox']} in inbox"
                    + (f"  ·  {d['model_note']}" if d["model_note"] else ""),
-        "error": err or d["pr_error"],
+        "error": err or d["pr_error"] or tp["error"],
         "hint": hint,
         "views": [
             # [name, width (0 = takes the rest), priority (higher drops first when the pane is narrow)]
@@ -2005,6 +2531,11 @@ def snapshot(force_linear=False):
                                              ["Cost est.", 9, 4], ["Note", 0, 5]], "rows": srows},
             {"name": f"Needs you ({len(needs)})", "flex_max": 1000,
              "columns": [["Src", 13, 1], ["Item", 18, 0], ["Question", 0, 0]], "rows": nrows},
+            {"name": "Throughput", "bar_col": 2, "flex_max": 60,
+             "columns": [["Week", 10, 0], ["Done", 4, 0], ["", 0, 0], ["4-wk avg", 5, 1], ["Cost", 8, 1], ["$/done", 8, 1],
+                         ["Tokens", 7, 2], ["Tok/done", 8, 2], ["In/out", 19, 4], ["Cache", 19, 4], ["Models", 34, 5],
+                         ["", 6, 1]],
+             "rows": throughput_rows(tp)},
         ],
     }
 
@@ -2022,6 +2553,49 @@ def main(argv):
     cmd = argv[0] if argv else ""
     if cmd == "json":
         json.dump(snapshot("--linear" in argv), sys.stdout)
+        return 0
+    if cmd == "scan":
+        try:
+            scan_all()
+        finally:
+            if SCAN_LOCK.exists() and SCAN_LOCK.read_text().strip() == str(os.getpid()):
+                SCAN_LOCK.unlink(missing_ok=True)
+        return 0
+    if cmd == "cost":
+        return cost_cli(argv[1:])
+    if cmd == "needs":
+        tickets, _ = cached_linear()
+        needs = needs_items(gather(tickets), tickets)
+        if "--json" in argv:
+            json.dump(needs_json(needs), sys.stdout, default=str)
+            return 0
+        for it in needs:
+            age = f" · {short_age(it['age'])}" if it.get("age") else ""
+            where = f" · {it['tab'].label}" if it.get("tab") and it["tab"].label else ""
+            print(f"{it['source']:<13} {it['id']}{where}{age}\n    {it['text']}")
+        print(f"{len(needs)} open")
+        return 0
+    if cmd == "throughput":
+        weeks = int(argv[argv.index("--weeks") + 1]) if "--weeks" in argv[:-1] else THROUGHPUT_WEEKS
+        tp = throughput(force="--refresh" in argv, weeks=weeks)
+        if "--json" in argv:
+            json.dump(tp, sys.stdout)
+            return 0
+        print(tp["compare"])
+        print(f"{'week':<15}{'done':>4}  {'avg4':>4}  {'cost':>8}  {'$/done':>7}  {'tokens':>6}  {'tok/done':>8}")
+        top = max([w["done"] for w in tp["weeks"]] + [1])
+        room = max(10, shutil.get_terminal_size((100, 20)).columns - 66)
+        for w in tp["weeks"]:
+            avg = f"{w['avg4']:4.1f}" if w["avg4"] is not None else ""
+            if w["cost"] is not None:
+                use = (f"  {'$' + format(w['cost'], ',.0f'):>8}  {'$' + format(w['cost_per_done'], ',.0f') if w['cost_per_done'] is not None else '':>7}"
+                       f"  {fmt_tokens(w['tokens']):>6}  {fmt_tokens(w['tokens_per_done']) if w['tokens_per_done'] is not None else '':>8}")
+            else:
+                use = f"  {'scanning…' if tp['usage'] is None else 'no data':>8}" + " " * 29
+            bar = "█" * round(w["done"] / top * room)
+            print(f"{w['monday']} W{w['iso_week']:02d}{w['done']:>5}  {avg:>4}{use}  {bar}{' so far' if w['partial'] else ''}")
+        if tp["error"]:
+            print(tp["error"])
         return 0
     if cmd in ("sort", "rename", "place"):
         lines = sort_tabs(dry_run="--dry-run" in argv, rename=cmd != "place", place=cmd != "rename")

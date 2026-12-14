@@ -42,6 +42,8 @@ struct View {
     chip_col: Option<usize>,
     #[serde(default)]
     flex_max: Option<u16>,
+    #[serde(default)]
+    bar_col: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +80,9 @@ struct DataRow {
     new: Option<String>,
     #[serde(default)]
     new_prompt: Option<String>,
+    /// (value, scale max, marker): drawn as a bar filling the view's bar_col.
+    #[serde(default)]
+    bar: Option<(f64, f64, Option<f64>)>,
 }
 
 /// What the one-line prompt at the bottom is for.
@@ -194,6 +199,7 @@ fn style(name: &str) -> Style {
         "magenta" => s.fg(Color::Magenta),
         "cyan" => s.fg(Color::Cyan),
         "red" => s.fg(Color::Red),
+        "blue" => s.fg(Color::Blue),
         _ => s,
     }
 }
@@ -347,7 +353,8 @@ impl App {
         let vis = self.visible();
         let rows = &self.view()?.rows;
         let at = self.sel[v].min(vis.len().saturating_sub(1));
-        let pos = (at..vis.len()).find(|&k| Self::selectable(&rows[vis[k]])).unwrap_or(at);
+        let pos = (at..vis.len()).find(|&k| Self::selectable(&rows[vis[k]]))
+            .or_else(|| (0..at).rev().find(|&k| Self::selectable(&rows[vis[k]])))?;
         self.sel[v] = pos;
         vis.get(pos).copied()
     }
@@ -520,11 +527,38 @@ fn wrapped(text: &str, width: usize, max: usize) -> Vec<Line<'static>> {
 fn render_cells(view: &View, r: &DataRow, cols: &[usize], widths: &[u16]) -> Vec<Line<'static>> {
     cols.iter().zip(widths).map(|(&c, &w)| {
         let cell = r.cells.get(c).map(Vec::as_slice).unwrap_or(&[]);
-        let mut line = if view.chip_col == Some(c) { chips_line(&r.chips) } else { clipped(cell, w as usize) };
+        let mut line = match (view.chip_col == Some(c), view.bar_col == Some(c), r.bar) {
+            (true, _, _) => chips_line(&r.chips),
+            (_, true, Some(bar)) => bar_line(bar, w as usize),
+            _ => clipped(cell, w as usize),
+        };
         let used: usize = line.spans.iter().map(|s| dw(&s.content)).sum();
         line.spans.push(Span::raw(" ".repeat((w as usize).saturating_sub(used))));
         line
     }).collect()
+}
+
+/// A horizontal bar `width` cells long at full scale, in eighth-cell steps, with the marker as a yellow
+/// rule at its own value.
+fn bar_line((value, max, marker): (f64, f64, Option<f64>), width: usize) -> Line<'static> {
+    const PARTS: [char; 8] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
+    let scale = if max > 0.0 { width as f64 / max } else { 0.0 };
+    let eighths = (value * scale * 8.0).round() as usize;
+    let mut cells: Vec<char> = (0..width).map(|i| match eighths.saturating_sub(i * 8) {
+        0 => ' ',
+        n if n >= 8 => '█',
+        n => PARTS[n],
+    }).collect();
+    let at = marker.map(|m| ((m * scale) as usize).min(width.saturating_sub(1)));
+    if let Some(at) = at.filter(|_| width > 0) {
+        cells[at] = '┃';
+    }
+    let mut spans = Vec::new();
+    for (i, ch) in cells.into_iter().enumerate() {
+        let st = if Some(i) == at { "yellow" } else { "blue" };
+        spans.push(Span::styled(ch.to_string(), style(st)));
+    }
+    Line::from(spans)
 }
 
 /// The view's columns: one that is empty in every shown row is dropped, the rest fit the width. One
@@ -534,6 +568,7 @@ fn group_columns(view: &View, rows: &[usize], width: u16, title_w: u16) -> (Vec<
         .filter(|&c| rows.iter().any(|&r| {
             let row = &view.rows[r];
             (view.chip_col == Some(c) && !row.chips.is_empty())
+                || (view.bar_col == Some(c) && row.bar.is_some())
                 || row.cells.get(c).is_some_and(|cell| cell.iter().any(|(t, _)| !t.is_empty()))
         }))
         .collect();
@@ -659,7 +694,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     lines.push(Line::default());
     lines.push(Line::from(Span::styled("Keys", bold)));
     for k in ["↑↓ jk   move            ⏎   open: focus the tab, resume, expand +N more",
-              "tab     next view (Tickets, Sessions, Needs you)     a   answer the selected question",
+              "tab     next view (Tickets, Sessions, Needs you, Throughput)   a   answer the selected question",
               "n       new session for the selected ticket (edit the one-line instruction, ⏎ to start)",
               "p       ▲ priority      P   pin the ticket's project    x   dismiss a closed row",
               "[ ]     title narrower / wider (saved)",
@@ -670,7 +705,8 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     lines.push(Line::from(Span::styled("Legend", bold)));
     for k in ["● live tab   ↻ resumable   ⌀ no ticket   ● N open questions",
               "PR  ✓ ✗ ◌ CI   3c unresolved comments   ✓ ✗ … review   ⊛ sequester-approved",
-              "Needs you  inbox (inbox.md) · rexorch (rexorch ask) · demo (ready to approve) · picker (a tab asking now: ⏎ jumps there)"] {
+              "Needs you  inbox (inbox.md) · rexorch (rexorch ask) · demo (ready to approve) · picker (a tab asking now: ⏎ jumps there)",
+              "Throughput  ┃ 4-week avg · /t per ticket done · cw/cr cache write/read · ≥ partial week · no data before transcripts"] {
         lines.push(Line::from(Span::styled(k, style("dim"))));
     }
     if !app.snap.hint.is_empty() {
@@ -832,14 +868,17 @@ fn fit_columns(cols: &[(String, u16, u8)], width: u16, flex_max: u16) -> (Vec<us
 
 fn main() -> std::io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "priority") {
+    if args.first().is_some_and(|a| ["priority", "throughput", "cost", "needs"].contains(&a.as_str())) {
         let status = Command::new(helper()).args(&args).status()?;
         std::process::exit(status.code().unwrap_or(1));
     }
     if args.first().is_some_and(|a| a == "-h" || a == "--help") {
-        println!("rexinbox: Linear tickets and the Rex tabs working on them. Keys: ↑↓ ⏎ a n p P x tab r s q. See README.md.");
-        println!("rexinbox priority add|rm <TICKET|window id|here>   mark ▲ Priority and move that tab now");
-        println!("rexinbox priority ls");
+        println!("rexinbox: Linear tickets and the Rex tabs working on them. Keys: ↑↓ ⏎ a n p P x tab r s q. See README.md.\n\n\
+                  rexinbox                                  the TUI\n\
+                  rexinbox priority add|rm|ls <TICKET|window id|here>   mark ▲ Priority and move that tab now\n\
+                  rexinbox throughput [--weeks N] [--json]  tickets done, Claude tokens and cost per week\n\
+                  rexinbox cost [--by ticket|item|week] [--json] [--full]   what each ticket, work item or week cost\n\
+                  rexinbox needs [--json]                   everything waiting on you");
         return Ok(());
     }
     if env::var("REX_BLOCK").is_ok_and(|b| !b.is_empty()) {
@@ -889,6 +928,16 @@ mod tests {
             let widths: Vec<usize> = cells.iter().map(|l| l.spans.iter().map(|s| super::dw(&s.content)).sum()).collect();
             assert_eq!(widths, vec![9, 20, 8], "{:?}", cells);
         }
+    }
+
+    #[test]
+    fn bars_fill_their_column_to_scale_with_the_average_marker_inside() {
+        let text = |l: super::Line| l.spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        assert_eq!(text(super::bar_line((10.0, 10.0, None), 8)), "████████");
+        assert_eq!(text(super::bar_line((5.0, 10.0, Some(2.5)), 8)), "██┃█    ");
+        assert_eq!(text(super::bar_line((0.0, 10.0, Some(10.0)), 4)), "   ┃");
+        assert_eq!(text(super::bar_line((1.0, 16.0, None), 8)), "▌       ");
+        assert_eq!(super::dw(&text(super::bar_line((3.0, 7.0, Some(6.9)), 13))), 13);
     }
 
     #[test]
