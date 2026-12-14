@@ -4,23 +4,22 @@ The long form behind `AGENTS.md`: every trap, per-component check and platform n
 rules and points here; read the section you need. It lives in the repo because it is repo knowledge — when it
 changes with the code, it changes here.
 
-<!-- Imported from dotfiles/CLAUDE.md for OpenCode on 2026-10-16. Edit here or in CLAUDE.md, not both. -->
 
 ## Repository Overview
 
-Opinionated, cross-platform dotfiles supporting macOS, Linux (Fedora, Ubuntu, Arch), WSL, and Windows (Git Bash) with personal/work environment configurations. Uses a modular, script-based architecture with symlink-based configuration management.
+Opinionated, cross-platform dotfiles supporting macOS, Linux (Arch/Omarchy desktops, Debian/Ubuntu servers), WSL, and Windows (Git Bash) with personal/work environment configurations. Uses a modular, script-based architecture with symlink-based configuration management.
 
 ### Target Systems
 
-These dotfiles are actively used across five environments:
+These dotfiles target these environments (the Arch desktop is retired):
 
 | System | Platform | Profile | Use Case |
 |--------|----------|---------|----------|
-| **Main desktop** | Arch Linux | `linux_arch` / personal | Primary dev machine — full setup with Hyprland, VPN split tunnel, all tools |
+| **Former main desktop** | Arch Linux | `linux_arch` / personal | Retired; the machine now runs Windows. Full setup with Hyprland, VPN split tunnel, all tools — the profile is kept and `script/dot_test.sh` still covers it, but no live machine runs it |
 | **Work laptop** | macOS | `mac` / work | Work environment — work git email, rift WM + SketchyBar |
 | **Personal laptop** | Arch Linux (omarchy) | `linux_omarchy` / personal | Omarchy base + dotfiles CLI/dev layer (omarchy-safe subset — see Omarchy notes) |
 | **LXC containers** | Ubuntu/Debian (homelab) | `linux_server` | Lightweight — tmux, neovim, zsh, git only (no desktop/GUI components) |
-| **Desktop PC** | Windows (Git Bash) | `windows` / personal | Ryzen 9 5900X + RTX 4090. Planned curated subset (today only the `git` component is wired up; never run on Windows yet): Git/CLI, Claude/agents, glazeWM + Windows Terminal, Windows tweaks, hardware tooling. No zsh, tmux, ghostty, neovim or starship. Design: `docs/windows-native.md` |
+| **Desktop PC** | Windows (Git Bash) | `windows` / personal | Ryzen 9 5900X + RTX 4090. Planned curated subset (today `git`, `rex` and `skills` are wired up; never run on Windows yet): Git/CLI, Claude/agents, glazeWM + Windows Terminal, Windows tweaks, hardware tooling. No zsh, tmux, ghostty, neovim or starship. Design: `docs/windows-native.md` |
 
 > [!IMPORTANT]
 > `script/` also carries `linux_fedora` and `linux_ubuntu` profiles. **Nothing runs them.** Don't infer
@@ -526,7 +525,7 @@ at the start of your `status-right` value. It produces no visible output — it 
 ### Windows (Git Bash)
 
 The `windows` profile targets the Ryzen 9 5900X + RTX 4090 desktop PC. It is a *planned* curated subset: today only
-the `git` component is wired up, `bootstrap.ps1`, the tweak modules, the hardware group and the BIOS audit do not exist
+`git`, `rex` and `skills` are wired up, `bootstrap.ps1`, the tweak modules, the hardware group and the BIOS audit do not exist
 yet, and nothing here has ever run on a Windows machine. Design and rollout: `docs/windows-native.md`.
 
 - **Profile slot**: `detect_system` in `bin/dot` maps `OSTYPE=msys*|cygwin*` to `windows`, which selects
@@ -540,9 +539,6 @@ yet, and nothing here has ever run on a Windows machine. Design and rollout: `do
 - **What is tested off-Windows**: only detection and structure (`bash script/windows_test.sh`). Registry, winget and
   hardware behaviour does not exist yet and will need a manual run on the PC.
 - **Known risks for the next plan**:
-  - `script/git/setup.sh` runs `rm -f ~/.gitconfig` first, which destroys an existing config. It is reachable today via
-    `bin/dot --system windows -i`.
-  - Its template hardcodes `pager = bat` and `editor = nvim`, but neovim is excluded on Windows.
   - CI (`.github/workflows/test.yml`) has never been executed by a runner.
 
 ### VPN Split Tunneling (AirVPN + WireGuard)

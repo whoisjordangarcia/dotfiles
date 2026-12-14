@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rules for any coding agent in this repo (`CLAUDE.md` symlinks here; every harness reads `AGENTS.md`). Anything
+Rules for any coding agent in this repo (no `CLAUDE.md`, on purpose: every harness reads `AGENTS.md`). Anything
 derivable from the source — flags, directory layout, the logging API, the symlink algorithm, a component's
 `setup.sh` shape — is left to the source. **This file is rules and traps in one line each**; the full rationale,
 per-component checks and platform notes are in **`docs/agent-reference.md`** (anchors below).
@@ -92,15 +92,16 @@ a bare shell too — no global git identity, no UTF-8 locale, a clone outside `~
 - **Secrets**: 1Password items are fetched lazily, never written into the repo → `#secrets-lazy-1password-fetch`
 - **Platform notes** (macOS / Arch / Omarchy / AirVPN split tunneling) → `#platform-specific-notes`
 - **Windows (Git Bash)**: `.gitattributes` forces LF on `*.sh`/`bin/dot`/`configs/git/**` — never remove it (Git for
-  Windows would check scripts out CRLF and bash dies on `$'\r'`); only `git` is wired up so far and nothing has run on
-  Windows yet. → `#windows-git-bash`
+  Windows would check scripts out CRLF and bash dies on `$'\r'`); only `git`, `rex` and `skills` are wired up so far and
+  nothing has run on Windows yet. → `#windows-git-bash`
 
 ## Platform notes
 
-Five environments: main Arch desktop (full), work macOS laptop, personal Arch/Omarchy laptop (omarchy-safe subset),
-server LXC (tmux/nvim/zsh/git only), and a Windows PC (`windows` profile under Git Bash) that is a *planned* curated
-subset — only `git` is wired up today; see `docs/windows-native.md`. Desktop-only config (Hyprland, VPN, fonts) belongs
-to the desktop profiles; core CLI tools must work everywhere. Per-platform details:
+Live environments: work macOS laptop, personal Arch/Omarchy laptop (omarchy-safe subset), server LXC
+(tmux/nvim/zsh/git only), and a Windows desktop PC (`windows` profile under Git Bash) that is a *planned* curated
+subset — only `git`, `rex` and `skills` are wired up today; see `docs/windows-native.md`. The `linux_arch` profile
+(the full Arch desktop) has no live machine: that desktop was retired and now runs Windows. Desktop-only config
+(Hyprland, VPN, fonts) belongs to the desktop profiles; core CLI tools must work everywhere. Per-platform details:
 `docs/agent-reference.md#platform-specific-notes`.
 
 ## Docs

@@ -15,7 +15,7 @@ Turn a code change into a stepper: one concrete **scenario** traced through the 
    - PR number → `gh pr diff <n>` and `gh pr view <n> --json title,body,baseRefName`
    - branch or range → `git diff <base>...<head>`
    - path → the working-tree diff of that path
-   - empty → uncommitted changes plus the branch's diff against its base (infer the base the way the repo's `CLAUDE.md` says; else the default branch)
+   - empty → uncommitted changes plus the branch's diff against its base (infer the base the way the repo's `AGENTS.md` or `CLAUDE.md` says; else the default branch)
 
    Done when you have read every changed function end to end, plus the callers that feed it.
 

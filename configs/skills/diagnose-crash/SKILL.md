@@ -58,8 +58,8 @@ driver; SIGABRT = the app called `abort()` itself, so its own stderr in the
 journal is more informative than the backtrace; nothing at all + gone = check
 for the OOM killer.
 
-Ignore session-teardown noise: on this box `awww-daemon`, `hypridle`,
-`hyprlock`, and `start-hyprland` SIGABRT together every time the Hyprland
+Ignore session-teardown noise on a Hyprland box: `awww-daemon`, `hypridle`,
+`hyprlock`, and `start-hyprland` can SIGABRT together every time the Hyprland
 session cycles. Same trio + same timestamp = logout, not a crash to chase.
 
 Backtraces need debug symbols to be readable. Arch ships them separately — if

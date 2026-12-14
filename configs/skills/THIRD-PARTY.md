@@ -34,8 +34,8 @@ Sources are tracked with hashes in `configs/agents/.skill-lock.json`.
 ## Skills that were vendored here and are now parked
 
 `~/.claude/skills-disabled/` holds the marketing/CRO/SEO/design/process/AI set (aso-audit, social-content,
-copywriting, copy-editing, seo-audit, signup-flow-cro, paywall-upgrade-cro, analytics-tracking, mobile-ios-design,
-design-shotgun, code-review-advanced, grill-with-docs, grilling, teach, domain-modeling, babysit, find-skills,
+copywriting, copy-editing, seo-audit, signup-flow-cro, paywall-upgrade-cro, analytics-tracking,
+design-shotgun, code-review-advanced, grill-with-docs, grilling, teach, domain-modeling, babysit,
 plan-ceo-review, office-hours, pre-commit-check). They came from public
 marketplaces whose upstream each was installed from, and nothing on this machine used them; when one is wanted,
 find it with `npx skills find <query>` and install it rather than restoring a stale copy.
@@ -48,12 +48,11 @@ on every sync: after upgrading REA or Rex, copy the new skill over the one here 
 
 ## Local skills (kept here on purpose)
 
-`configs/skills/` holds only skills written for this machine: `win11-vm`, `things3` (remote, via the Mac mini),
-`ida-vm`, `obsidian` (Obsidian vault), plus
-`gws-*` and the `nest-*` work skills (synced on work machines only; `win11-vm`, `ida-vm`, `diagnose-crash` and
-`meal-planning` are personal-only — both lists live in `script/skills/setup.sh`). Omarchy's `omarchy` and `diagnose-crash`
-are not here at all — they are symlinked from `/usr/share/omarchy/default/agents/skills/`, so an Omarchy update
-lands on its own.
+`configs/skills/` holds only skills written for this machine (`ls configs/skills` is the list), plus the `nest-*` work
+skills (synced on work machines only; `win11-vm`, `ida-vm`, `diagnose-crash` and `meal-planning` are personal-only —
+both lists live in `script/skills/setup.sh`). Omarchy's own skills (`omarchy`) are not copied from this repo — they are symlinked from
+`/usr/share/omarchy/default/agents/skills/`, so an Omarchy update lands on its own. Omarchy also ships a
+`diagnose-crash`; where the local one is synced (personal) it wins and Omarchy's is skipped, so only one loads.
 
 Keep a skill description to one line of purpose plus triggers: every description is in the context of every session,
 and the whole set is ~8 KB.

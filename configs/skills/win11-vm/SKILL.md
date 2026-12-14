@@ -88,9 +88,8 @@ scp -q -i ~/.config/windows/vm_ed25519 -o IdentitiesOnly=yes ./file.zip \
 
 ## Gotchas specific to this path
 
-- **GUI work needs a logged-in desktop session.** Otherwise `win11ctl` hangs to timeout. If
-  readiness checks first.
-- **`docker ps` returning `permission denied` is correct**, not broken. You are deliberately
+- **GUI work needs a logged-in desktop session.** Otherwise `win11ctl` hangs to timeout.
+- **`docker ps` returning `permission denied` is correct**, not broken.
 - **Ports `:8006` and `:3389` bind to `127.0.0.1` only.** Nothing on the LAN can reach this VM.
 - **`pkexec` fails over SSH** (polkit "No session for cookie"). Start the VM from the desktop
   instead — `win11-web`, or the `Windows` desktop entry (Super+Space).
@@ -105,9 +104,7 @@ The `win11-4090` model provider in `~/.config/opencode/opencode.json`
 (`http://127.0.0.1:8081/v1`) belongs to the **separate 4090 Windows desktop**, not this VM —
 it is a model endpoint, not a machine-control channel.
 
-Its address is unresolved — `.95` vs `.25`, plus a `jordan` vs `jordangarcia` user mismatch —
-and is documented as an open item in the VM's own config. Check that it answers before relying
-on it, and read that file rather than guessing.
+Its address and login are not recorded in this skill; look them up before connecting rather than guessing.
 
 ## Teardown
 

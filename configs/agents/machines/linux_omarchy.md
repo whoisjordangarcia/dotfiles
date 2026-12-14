@@ -10,7 +10,7 @@ output), Hyprland/Wayland, dotfiles in `~/dev/dotfiles` symlinked into `~/.confi
   `~/dev/notes/02 - Code/MacBook Pro 15 (omarchy) machine reference.md`. Memory pipeline, skill farms and harness
   quirks: `~/dev/notes/10 - Meta/Agent memory and skills setup.md`. Read a note when the task touches it, not before.
 - `sudo` or anything this shell can't run: put it on the clipboard with `wl-copy` rather than only printing it.
-- `opencode` on `PATH` is OpenCode **V1**; the V2 config (`~/.config/opencode/opencode.json`) needs **`opencode2`**.
+- `opencode` on `PATH` is OpenCode 2 (config `~/.config/opencode/opencode.json`); nothing is called `opencode2` any more.
 
 ## MCP tools in Code Mode (`execute`)
 
