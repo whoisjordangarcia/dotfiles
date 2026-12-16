@@ -82,10 +82,13 @@ Two non-obvious constraints the tests pin:
 - **The PR hyperlink must be assembled in zsh, not in this script.** Starship's zsh
   escaper mis-parses OSC 8 and closes its `%{…%}` region *mid-URL*, so the URL tail
   gets counted as visible prompt width and wrecks wrapping/redraw. `prompt_info.sh`
-  emits `\001<url>\002 … \003` sentinels; `_starship_pr_prompt` in
+  emits printable `⁅pr:<url>:pr⁆ … ⁅pr-end⁆` sentinels (starship 1.28+ turns
+  control characters into visible `^A` text, so control-char sentinels never arrive); `_starship_pr_prompt` in
   `.zshrc-modules/.zshrc.init` swaps in the escapes with correct zero-width markers,
-  and exports `STARSHIP_PR_LINK` so a shell without it degrades to an unlinked
-  `● #1234` rather than a bare URL. (CSI colour codes are fine — only OSC is affected.)
+  and sets `STARSHIP_PR_LINK` (`local -x`, only for its own starship call) so a
+  shell without it degrades to an unlinked `● #1234` rather than raw sentinels.
+  Never export it shell-wide: daemons such as Rex capture it and hand it to shells
+  that lack the wrapper, which then print the sentinels as text. (CSI colour codes are fine — only OSC is affected.)
 - **That rewrite must wrap starship's `PROMPT`, not run in a `precmd` hook.** Under
   `promptsubst` starship sets `PROMPT='$(starship prompt …)'` — a *deferred*
   substitution zsh re-evaluates on every redraw — and `prompt_starship_precmd` only

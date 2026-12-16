@@ -28,6 +28,10 @@ _cached_init() {
 
 export STARSHIP_CONFIG=~/.config/starship.toml
 export STARSHIP_LOG=error # scan_timeout bails are intentional; don't warn
+# Drop a copy inherited from an older shell or a daemon (Rex) that captured it
+# while it was still exported: it would make prompt_info.sh emit sentinels in a
+# shell that never rewrites them.
+unset STARSHIP_PR_LINK
 
 # Load prompt/keybinding integrations only for real terminal sessions. This keeps
 # `zsh -i -c ...` fast and avoids ZLE/TERM=dumb errors in scripted invocations.
@@ -37,8 +41,9 @@ if [[ -t 1 && "$TERM" != "dumb" ]]; then
   # Build the PR hyperlink here, not in prompt_info.sh: starship's zsh escaper
   # mis-parses OSC 8 and closes its %{…%} region mid-URL, so the URL tail gets
   # counted as visible width and the prompt math (wrapping, redraw) breaks.
-  # prompt_info.sh emits \001<url>\002 … \003 sentinels; we swap in the escapes
-  # with correct zero-width markers.
+  # prompt_info.sh emits ⁅pr:<url>:pr⁆ … ⁅pr-end⁆ sentinels; we swap in the escapes
+  # with correct zero-width markers. They are printable because starship 1.28+
+  # turns control characters into visible caret text (^A) before zsh sees them.
   #
   # This wraps starship's PROMPT rather than rewriting it in a precmd hook:
   # under promptsubst starship sets PROMPT to a *deferred* '$(starship prompt
@@ -48,17 +53,17 @@ if [[ -t 1 && "$TERM" != "dumb" ]]; then
   # list out of this file.
   #
   # STARSHIP_PR_LINK tells prompt_info.sh the sentinels will actually be
-  # rewritten; without it the bare URL would render as visible prompt text
-  # (e.g. a shell started before this existed), so it falls back to a plain,
-  # unlinked "● #1234".
-  export STARSHIP_PR_LINK=1
+  # rewritten, so it is exported only for the substitution below. Exported
+  # shell-wide it leaks into child processes and daemons, and any shell that
+  # inherits it without this wrapper prints the sentinels raw.
   _starship_pr_prompt_raw=$PROMPT
   _starship_pr_prompt() {
+    local -x STARSHIP_PR_LINK=1
     local p=${(e)_starship_pr_prompt_raw}
-    if [[ $p == *$'\001'* ]]; then
-      p=${p//$'\001'/$'%{\e]8;;'}
-      p=${p//$'\002'/$'\e\\%}'}
-      p=${p//$'\003'/$'%{\e]8;;\e\\%}'}
+    if [[ $p == *'⁅pr:'* ]]; then
+      p=${p//'⁅pr:'/$'%{\e]8;;'}
+      p=${p//':pr⁆'/$'\e\\%}'}
+      p=${p//'⁅pr-end⁆'/$'%{\e]8;;\e\\%}'}
     fi
     print -rn -- $p
   }
