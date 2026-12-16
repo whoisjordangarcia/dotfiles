@@ -64,22 +64,22 @@ settle() {
 
 seed "$now" OPEN 1234 https://x/pull/1234
 check "open PR renders green ● + number, url in sentinels" \
-  $'\001https://x/pull/1234\002'"${esc}[32m● #1234${esc}[1;36m"$'\003 ' \
+  '⁅pr:https://x/pull/1234:pr⁆'"${esc}[32m● #1234${esc}[1;36m"'⁅pr-end⁆ ' \
   "$(render)"
 
 seed "$now" DRAFT 7 https://x/pull/7
 check "draft renders dim ○" \
-  $'\001https://x/pull/7\002'"${esc}[90m○ #7${esc}[1;36m"$'\003 ' \
+  '⁅pr:https://x/pull/7:pr⁆'"${esc}[90m○ #7${esc}[1;36m"'⁅pr-end⁆ ' \
   "$(render)"
 
 seed "$now" MERGED 7 https://x/pull/7
 check "merged renders magenta ⬥" \
-  $'\001https://x/pull/7\002'"${esc}[35m⬥ #7${esc}[1;36m"$'\003 ' \
+  '⁅pr:https://x/pull/7:pr⁆'"${esc}[35m⬥ #7${esc}[1;36m"'⁅pr-end⁆ ' \
   "$(render)"
 
 seed "$now" CLOSED 7 https://x/pull/7
 check "closed renders red ✕" \
-  $'\001https://x/pull/7\002'"${esc}[31m✕ #7${esc}[1;36m"$'\003 ' \
+  '⁅pr:https://x/pull/7:pr⁆'"${esc}[31m✕ #7${esc}[1;36m"'⁅pr-end⁆ ' \
   "$(render)"
 
 seed "$now" NONE '' ''
@@ -105,7 +105,7 @@ seed "$((now - PR_TTL - 1))" OPEN 1 https://x/pull/1
 out=$(render)
 settle
 check "stale cache still renders the cached PR" \
-  $'\001https://x/pull/1\002'"${esc}[32m● #1${esc}[1;36m"$'\003 ' "$out"
+  '⁅pr:https://x/pull/1:pr⁆'"${esc}[32m● #1${esc}[1;36m"'⁅pr-end⁆ ' "$out"
 check "stale cache runs gh" "ran" "$(< "$GH_STUB_LOG")"
 # gh having *logged* doesn't mean it has written the cache yet.
 i=0
@@ -137,35 +137,43 @@ check "unknown branch renders nothing" "" "$(pr_part other /r)"
 settle
 check "unknown branch queues a refresh" "ran" "$(< "$GH_STUB_LOG")"
 
-# The zsh side, mirroring _starship_pr_prompt in .zshrc.init. The ${(e)…} step
-# is load-bearing: under promptsubst starship leaves PROMPT as a *deferred*
-# '$(starship prompt …)' substitution, so a precmd hook inspecting $PROMPT sees
-# the literal substitution and never the sentinels.
+# The zsh side: the real _starship_pr_prompt, lifted from .zshrc.init. The
+# ${(e)…} step is load-bearing: under promptsubst starship leaves PROMPT as a
+# *deferred* '$(starship prompt …)' substitution, so a precmd hook inspecting
+# $PROMPT sees the literal substitution and never the sentinels.
 if command -v zsh > /dev/null; then
-  zsh_src='
-    _raw='"'"'$(printf '"'"'"'"'"'"'"'"'\001https://x/pull/1\002\033[32m● #1\033[1;36m\003 '"'"'"'"'"'"'"'"')'"'"'
-    _render() {
-      local p=${(e)_raw}
-      if [[ $p == *$'"'"'\001'"'"'* ]]; then
-        p=${p//$'"'"'\001'"'"'/$'"'"'%{\e]8;;'"'"'}
-        p=${p//$'"'"'\002'"'"'/$'"'"'\e\\%}'"'"'}
-        p=${p//$'"'"'\003'"'"'/$'"'"'%{\e]8;;\e\\%}'"'"'}
-      fi
-      print -rn -- $p
-    }
+  init=$(dirname "$0")/../zshrc/.zshrc-modules/.zshrc.init
+  wrapper=$(sed -n '/^  _starship_pr_prompt() {/,/^  }/p' "$init")
+  printf '⁅pr:https://x/pull/1:pr⁆\033[32m● #1\033[1;36m⁅pr-end⁆' > "$tmp/fixture"
+  zsh_src="$wrapper"'
+    _starship_pr_prompt_raw='"'"'$(cat '"$tmp/fixture"')'"'"'
   '
   # Rendered: only the glyph + number may remain visible.
-  zout=$(zsh -f -c "$zsh_src"'; print -rn -- ${(%)$(_render)}' | sed -e 's/\x1b/E/g')
+  zout=$(env -u STARSHIP_PR_LINK zsh -f -c "$zsh_src"'; print -rn -- ${(%)$(_starship_pr_prompt)}' | sed -e 's/\x1b/E/g')
   check "zsh wrapper builds a valid OSC 8 hyperlink" \
     'E]8;;https://x/pull/1E\E[32m● #1E[1;36mE]8;;E\' "$zout"
 
   # Everything outside the %{…%} regions is what zsh counts for prompt width.
-  # Strip the %{…%} regions (what zsh treats as zero-width) plus bare CSI colour
-  # codes — starship wraps those itself; OSC is the sequence it gets wrong, and
-  # this fixture stands in for starship's output without them.
-  zvis=$(zsh -f -c "$zsh_src"'; print -rn -- $(_render)' \
+  # Strip the %{…%} regions plus bare CSI colour codes — starship wraps those
+  # itself; OSC is the sequence it gets wrong.
+  zvis=$(env -u STARSHIP_PR_LINK zsh -f -c "$zsh_src"'; print -rn -- $(_starship_pr_prompt)' \
     | sed -e 's/%{[^%]*%}//g' -e 's/'$'\x1b''\[[0-9;]*m//g')
   check "no URL or escape leaks into zsh's visible-width count" '● #1' "$zvis"
+
+  # STARSHIP_PR_LINK must reach the starship call the wrapper runs and nothing else.
+  zscope=$(env -u STARSHIP_PR_LINK zsh -f -c "$wrapper"'
+    _starship_pr_prompt_raw='"'"'$(print -rn -- ${STARSHIP_PR_LINK:-unset})'"'"'
+    print -rn -- "$(_starship_pr_prompt) ${STARSHIP_PR_LINK:-unset} $(printenv STARSHIP_PR_LINK || echo unset)"')
+  check "wrapper scopes STARSHIP_PR_LINK to its own starship call" "1 unset unset" "$zscope"
+fi
+
+# Starship itself must pass the sentinels through untouched: 1.28 started
+# rewriting control characters as caret text, which silently broke \001-style ones.
+if command -v starship > /dev/null; then
+  printf '%s\n' 'add_newline = false' 'format = "$custom"' '[custom.t]' 'when = true' \
+    "command = \"printf '⁅pr:https://x/pull/1:pr⁆#1⁅pr-end⁆'\"" 'format = "$output"' > "$tmp/starship.toml"
+  sout=$(cd "$tmp" && STARSHIP_CONFIG=$tmp/starship.toml STARSHIP_SHELL=zsh starship prompt 2> /dev/null)
+  check "starship passes the sentinels through" '⁅pr:https://x/pull/1:pr⁆#1⁅pr-end⁆' "${sout//%[\{\}]/}"
 fi
 
 printf '\n'

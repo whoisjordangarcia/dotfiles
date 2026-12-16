@@ -99,14 +99,15 @@ pr_part() {
 
   # Trailing \033[1;36m restores the module's `bold cyan` for the branch text.
   #
-  # \001<url>\002 … \003 are rewritten into an OSC 8 hyperlink by
-  # _starship_pr_hyperlink (.zshrc.init), which also exports STARSHIP_PR_LINK.
+  # ⁅pr:<url>:pr⁆ … ⁅pr-end⁆ are rewritten into an OSC 8 hyperlink by
+  # _starship_pr_prompt (.zshrc.init), which sets STARSHIP_PR_LINK for this run.
   # Emitting OSC 8 here instead would be mangled: starship's zsh escaper closes
   # its %{…%} region mid-URL, leaking the URL tail into zsh's visible-width
-  # count. Without the hook the sentinels are invisible control chars and the
-  # bare URL would render as prompt text, so only emit them when it's live.
+  # count. The sentinels are printable because starship (1.28+) renders control
+  # characters as caret text (^A); without the hook they and the URL would show
+  # as prompt text, so only emit them when it's live.
   if [ -n "${STARSHIP_PR_LINK:-}" ]; then
-    printf '\001%s\002\033[%sm%s #%s\033[1;36m\003 ' "$url" "$color" "$glyph" "$num"
+    printf '⁅pr:%s:pr⁆\033[%sm%s #%s\033[1;36m⁅pr-end⁆ ' "$url" "$color" "$glyph" "$num"
   else
     printf '\033[%sm%s #%s\033[1;36m ' "$color" "$glyph" "$num"
   fi
