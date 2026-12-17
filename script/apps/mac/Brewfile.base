@@ -73,6 +73,7 @@ cask 'music-decoy'
 cask 'raycast'
 cask 'obsidian'       # bundles the `obsidian` CLI; enabled by script/notes/setup.sh
 cask 'tailscale-app'
+cask 'opencode-desktop'
 
 # Fonts
 cask 'sf-symbols'
