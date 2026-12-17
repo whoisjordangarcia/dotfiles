@@ -242,20 +242,6 @@ function apiCost(model: string, t: Tokens) {
   return (t.input * input + (t.output + t.reasoning) * output + t.cache.write * input * 1.25 + t.cache.read * read) / 1e6
 }
 
-/**
- * Output and thinking tokens over the reply's generation, as statusline-mod times first chunk → last.
- * A tool part's time is its execution, so generation ends where the tool starts. Under a second means
- * the text arrived in one burst rather than streamed, and the rate would be meaningless.
- */
-function replyRate(m: any) {
-  const parts: any[] = (m.content ?? []).filter((p: any) => typeof p.time?.created === 'number')
-  if (!parts.length) return undefined
-  const start = Math.min(...parts.map(p => p.time.created))
-  const end = Math.max(...parts.map(p => (p.type === 'tool' ? p.time.created : (p.time.completed ?? p.time.created))))
-  const tokens = (m.tokens?.output ?? 0) + (m.tokens?.reasoning ?? 0)
-  return end - start >= 1000 && tokens > 0 ? Math.round((tokens * 1000) / (end - start)) : undefined
-}
-
 function meterRole(pct: number): Role {
   return pct >= 80 ? 'error' : pct >= 50 ? 'warning' : 'accent'
 }
@@ -372,11 +358,6 @@ function Sidebar(props: { sessionID: string }) {
     return est > 0 ? { label: 'cost at API rates', value: `~${money.format(est)}` } : undefined
   })
 
-  const rate = createMemo(() => {
-    const last = latest(messages().filter((m: any) => replyRate(m) !== undefined))
-    return last ? replyRate(last) : undefined
-  })
-
   const apps = () => collected()?.()?.apps ?? []
   const up = () => apps().filter(a => a.port).length
 
@@ -466,7 +447,7 @@ function Sidebar(props: { sessionID: string }) {
           </box>
         )}
       </Show>
-      <Show when={ctx() || cost() || rate()}>
+      <Show when={ctx() || cost()}>
         <box>
           <Show
             when={ctx()?.percent !== undefined && ctx()}
@@ -489,7 +470,6 @@ function Sidebar(props: { sessionID: string }) {
               </>
             )}
           </Show>
-          <Show when={rate()}>{r => <Row label="speed" value={`${r()} tok/s`} />}</Show>
           <Show when={cost()}>{c => <Row label={c().label} value={c().value} />}</Show>
         </box>
       </Show>
