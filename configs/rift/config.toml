@@ -92,11 +92,6 @@ enabled = false
 [settings.gestures]
 enabled = true
 
-[settings.window_snapping]
-# 0.3 (was 0.5) — rift's default; 0.5 required overlapping a window by half
-# before a drag-swap registered, which made mouse-rearranging feel unresponsive.
-drag_swap_fraction = 0.3
-
 [virtual_workspaces]
 enabled = true
 default_workspace_count = 10
@@ -258,7 +253,7 @@ comb1 = "Option + Shift"
 "Option + Slash" = { exec = ["open", "-a", "1Password"] }
 
 # System
-# rift runs under brew services (homebrew.mxcl.rift); hot_reload covers config
+# rift runs under brew services (sh.brew.rift); hot_reload covers config
 # edits, this restart is for when rift itself wedges. brew needs an absolute path:
 # rift is spawned by launchd, whose minimal PATH lacks /opt/homebrew/bin.
 "Option + Shift + R" = { exec = ["sh", "-c", "/opt/homebrew/bin/brew services restart rift"] }
