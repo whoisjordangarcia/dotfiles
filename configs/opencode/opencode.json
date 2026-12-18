@@ -592,6 +592,25 @@
         "environment": {
           "OPENCODE_BROWSER_RUNTIME": "auto-update"
         }
+      },
+      "ida": {
+        "type": "local",
+        "command": [
+          "ssh",
+          "-q",
+          "-T",
+          "-i",
+          "/home/jordan/.config/windows/vm_ed25519",
+          "-o",
+          "IdentitiesOnly=yes",
+          "-o",
+          "BatchMode=yes",
+          "-o",
+          "WarnWeakCrypto=no",
+          "omarchywin11@172.18.0.2",
+          "& \"$env:USERPROFILE\\.local\\bin\\idalib-mcp.exe\" --stdio"
+        ],
+        "disabled": false
       }
     }
   }

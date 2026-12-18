@@ -66,7 +66,7 @@ else
     debug "sketchybar-app-font already installed, skipping"
 fi
 
-# Run rift under brew services (homebrew.mxcl.rift) — consistent with
+# Run rift under brew services (sh.brew.rift) — consistent with
 # sketchybar/borders supervision on this machine. Do NOT use the native
 # `rift service install` (git.acsandmann.rift): having both plists in
 # ~/Library/LaunchAgents risks duplicate instances at login.
@@ -83,7 +83,7 @@ else
     # The agent can be loaded outside brew's bookkeeping (status "other",
     # e.g. after a manual launchctl load or an interrupted brew run). In that
     # state `launchctl bootstrap` fails with EIO 5 — boot it out first.
-    launchctl bootout "gui/$(id -u)/homebrew.mxcl.rift" 2>/dev/null || true
+    launchctl bootout "gui/$(id -u)/sh.brew.rift" 2>/dev/null || true
     brew services start rift
 fi
 success "rift service started"
@@ -91,14 +91,12 @@ success "rift service started"
 # NOTE: WM-related global defaults (dock/menu bar autohide, window drag
 # gesture, desktop icons, killall) live in script/macos/setup.sh.
 
-# Pin both: they're ad-hoc signed, so every upgrade is a new binary at a new
-# Cellar path and the Accessibility grant below is lost. To upgrade on purpose:
-#   brew unpin rift && brew upgrade rift && brew pin rift   (then re-grant)
-brew pin rift borders
+# Not pinned: since 0.8.2 Rift.app is signed with a stable identity, so the
+# Accessibility grant survives brew upgrades.
 
-# macOS bug: Accessibility permissions require dragging the real binary (not symlink)
-RIFT_BIN=$(realpath "$(command -v rift)")
-info "Drag rift into the Accessibility pane opening now:"
-info "  $RIFT_BIN"
-open -R "$RIFT_BIN"
+# macOS bug: Accessibility permissions require dragging the real path (not symlink)
+RIFT_APP=$(realpath "$(brew --prefix)/opt/rift/Rift.app")
+info "Drag Rift.app into the Accessibility pane opening now:"
+info "  $RIFT_APP"
+open -R "$RIFT_APP"
 open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"

@@ -6,9 +6,9 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/vercel-labs/agent-browser.git",
       "skillPath": "skills/agent-browser/SKILL.md",
-      "skillFolderHash": "82def67855a0d2aad7794207951820fa5422fdb0",
+      "skillFolderHash": "29ba9c12789b1c54ab76ad40e2472e646d141b85",
       "installedAt": "2026-01-28T20:38:13.659Z",
-      "updatedAt": "2026-10-16T23:22:03.057Z"
+      "updatedAt": "2026-11-06T23:32:07.363Z"
     },
     "find-skills": {
       "source": "vercel-labs/skills",
@@ -132,9 +132,9 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/benjitaylor/skills.git",
       "skillPath": "stageshow/SKILL.md",
-      "skillFolderHash": "5f24a58c1b28ba9d208e576e3c6267ccd1fc1769",
+      "skillFolderHash": "92857a8f6dbc0c3f5157c11a7afc4e55d488b8d6",
       "installedAt": "2026-11-01T23:39:16.267Z",
-      "updatedAt": "2026-11-01T23:39:16.267Z"
+      "updatedAt": "2026-11-06T23:32:12.345Z"
     }
   },
   "dismissed": {
