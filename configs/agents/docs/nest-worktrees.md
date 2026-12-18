@@ -27,12 +27,12 @@ timeout 900 ~/.nest/bin/wt review --from-ci <pr>; echo "exit=$?"
 - **Non-interactive as-is** under the `Bash` tool. Progress goes to stderr; stdout ends with the slot line, one `<app>  <url>` line per app plus `api`, and `total`. Exit 0 means the API booted and the frontends are being served.
 - **Always pass `--from-ci`.** It downloads the frontends and API dist that `ci.yml` built for the PR head. Any app without an artifact builds locally, exactly as without the flag. Drafts, unaffected apps, CI still running, or a failed build all fall back this way. Each step line ends with `CI artifact` or `no CI artifact — building locally`. About 1.5 min with artifacts, about 3 min building locally on an idle machine.
 - **Frontends served:** only the apps the PR's diff touches. Add `--all` for every app.
-- **Verify in a browser, not just with curl.** Use agent-browser with the `nest-portal-sign-in` skill on the printed portal URL; its port comes from stdout, not from the worktree's stack env. Three things prove the slot works:
+- **Verify in a browser, not just with curl.** Open the printed portal URL in a `browse` tab and sign in as the `nest-portal-sign-in` skill describes; its port comes from stdout, not from the worktree's stack env. Three things prove the slot works:
   - the bottom-right banner reads `<slot> · PR #<n> · <sha>`;
   - a data page (the patient list, then one patient) loads rows;
   - every GraphQL request goes to the slot's `api` port. Check with `performance.getEntriesByType('resource')`; a request to `:3000` means the static build's API address wasn't rewritten.
 
-  Close the session afterwards with `agent-browser --session <name> close`.
+  Close the tab afterwards.
 - **Background it:** `--prepare <pr>` does everything except boot, so a later `wt review <pr>` skips the build but still boots the API. Add `--warm` to boot too; the later call then just prints the URLs.
 - **Slots:** `--list` shows slots, PRs, ports and age. `--release <slot|pr>` frees a slot. Slots whose PR merged or closed are released automatically on any `wt review` call.
 - **All slots full:** it exits with an error listing who holds each slot. A slot may be a review the user is using, so **ask before releasing one**, or raise `--slots <n>`.

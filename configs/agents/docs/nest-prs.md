@@ -2,7 +2,7 @@
 
 ## Opening and approving
 
-- **Run `nest-sequester-review` locally, then open the PR.** Every push to an open PR — drafts included — burns GitHub Actions runners, so review and fix on the branch first: run it from the branch's checkout with the default `TARGET=branch`, so the report stays local. Open the PR once a pass leaves no Critical or Important findings. A draft PR (`gh pr create --draft`) is allowed earlier only when CI is genuinely needed mid-work; never mark one ready until a pass is clean and CI is green. Paste the verdict in the report.
+- **Run `nest-sequester-review` locally, then open the PR.** Every push to a ready PR burns GitHub Actions runners, so review and fix on the branch first: run it from the branch's checkout with the default `TARGET=branch`, so the report stays local. Open the PR once a pass leaves no Critical or Important findings. Draft PRs run no CI (`ci.yml` gates its jobs on `draft == false`), so a draft never stands in for a CI run; never mark one ready until a pass is clean. Paste the verdict in the report.
 - **`sequester-approved` = the sequester review passed.** In PR mode (`TARGET=<n>`) `nest-sequester-review` adds it on a clean pass and removes it when a later pass finds a Critical or Important issue. New commits on an approved PR mean removing it and running another pass. Never add it by hand. `agent-approved` is retired; don't add it.
 - **Keep the open PR and Linear ticket in sync as scope grows.** When new commits or findings land on a branch with an open PR, ask whether to update the PR title/body and the Linear ticket.
 
