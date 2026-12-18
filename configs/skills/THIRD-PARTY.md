@@ -48,9 +48,9 @@ on every sync: after upgrading REA or Rex, copy the new skill over the one here 
 
 ## Local skills (kept here on purpose)
 
-`configs/skills/` holds only skills written for this machine (`ls configs/skills` is the list), plus the `nest-*` work
-skills (synced on work machines only; `win11-vm`, `ida-vm`, `diagnose-crash` and `meal-planning` are personal-only —
-both lists live in `script/skills/setup.sh`). Omarchy's own skills (`omarchy`) are not copied from this repo — they are symlinked from
+`configs/skills/` holds only skills written for this machine (`ls configs/skills` is the list; `ida-vm`,
+`diagnose-crash` and `meal-planning` are personal-only — the list lives in `script/skills/setup.sh`). `nest-*` skills
+are never kept here: they come from `Nest-Genomics/ai-skills` (Claude Code plugins, `npx skills add` for other harnesses). Omarchy's own skills (`omarchy`) are not copied from this repo — they are symlinked from
 `/usr/share/omarchy/default/agents/skills/`, so an Omarchy update lands on its own. Omarchy also ships a
 `diagnose-crash`; where the local one is synced (personal) it wins and Omarchy's is skipped, so only one loads.
 

@@ -66,7 +66,7 @@ Every analysis tool takes `database=<session_id>`. Schemas for the `mcp__ida__*`
 
 | Symptom | Fix |
 |---|---|
-| MCP fails to connect / timeout | VM down or IP moved. Check with the `win11-vm` skill (`win11ctl ssh hostname`). |
+| MCP fails to connect / timeout | VM down or IP moved. Check with `win11ctl ssh hostname`. |
 | `idb_open` file not found | You passed a host path, or skipped the scp step. |
 | Fetching the `.i64` back | `scp ...:C:/Users/omarchywin11/ida/target.dll.i64 .` |
 | Copy files back to host | `scp -i ~/.config/windows/vm_ed25519 -o IdentitiesOnly=yes 'omarchywin11@172.18.0.2:C:/Users/omarchywin11/ida/x' .` |

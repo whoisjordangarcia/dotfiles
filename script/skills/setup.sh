@@ -47,7 +47,7 @@ for src in "$LOCAL"/*/; do
 	dst="$GLOBAL/$name"
 	# Removing the copy leaves the farm links dangling; the prune below clears them.
 	case "$DOT_ENV:$name" in
-	personal:nest-* | work:win11-vm | work:ida-vm | work:diagnose-crash | work:meal-planning)
+	work:ida-vm | work:diagnose-crash | work:meal-planning)
 		rm -rf "$dst"
 		continue
 		;;
@@ -70,11 +70,24 @@ for src in "$OMARCHY"/*/; do
 	ln -sfn "${src%/}" "$GLOBAL/$name"
 done
 
-# 3. every skill in the global root, linked into the other three farms
+# Third-party skills off on work. skills.sh installs them into the global root, so step 1's skip can't reach them;
+# removing them here leaves their farm links dangling for the prune below.
+if [ "$DOT_ENV" = work ]; then
+	rm -rf "${GLOBAL:?}/agent-browser"
+fi
+
+# 3. every skill in the global root, linked into the other three farms — except nest-*: the global root holds those
+# for OpenCode only, and Claude Code gets them as plugins from the nest-genomics-skills marketplace
 linked=0
 for skill in "$GLOBAL"/*/; do
 	[ -f "$skill/SKILL.md" ] || continue
 	name=$(basename "$skill")
+	case "$name" in
+	nest-*)
+		for farm in "${FARMS[@]}"; do [ -L "$farm/$name" ] && rm "$farm/$name"; done
+		continue
+		;;
+	esac
 	for farm in "${FARMS[@]}"; do
 		mkdir -p "$farm"
 		target="$farm/$name"

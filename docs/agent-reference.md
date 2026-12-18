@@ -209,8 +209,7 @@ keep what you meant, `git checkout` the rest. There is no sync-back step.
 
 The two files are **independent** — a setting you want on both machines must be
 made in both (review `git diff configs/claude/settings.*.json`). `nest-*` skills
-in `configs/skills/` are similarly projected by `script/skills/setup.sh` only in
-work mode (and pruned elsewhere).
+are not kept in `configs/skills/`; they come from `Nest-Genomics/ai-skills`.
 
 ### Claude memory (one file, not a split) — changed 2026-10-16
 

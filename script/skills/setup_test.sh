@@ -34,13 +34,34 @@ seed_home
 run_setup work
 echo "✓ setup.sh runs to completion (portable find)"
 
-[ -f "$TEST_HOME/.agents/skills/nest-mui/SKILL.md" ] || fail "nest-mui not copied in work mode"
+[ -f "$TEST_HOME/.agents/skills/dotfiles/SKILL.md" ] || fail "dotfiles not copied in work mode"
 for farm in "${FARMS[@]}"; do
-	[ -f "$TEST_HOME/$farm/nest-mui/SKILL.md" ] || fail "$farm/nest-mui not linked in work mode"
+	[ -f "$TEST_HOME/$farm/dotfiles/SKILL.md" ] || fail "$farm/dotfiles not linked in work mode"
 done
-[ -e "$TEST_HOME/.agents/skills/win11-vm" ] && fail "personal-only win11-vm synced in work mode"
-[ -L "$TEST_HOME/.claude/skills/win11-vm" ] && fail "personal-only win11-vm linked in work mode"
-echo "✓ work mode syncs nest-* skills into every farm; personal-only skills skipped"
+[ -e "$TEST_HOME/.agents/skills/ida-vm" ] && fail "personal-only ida-vm synced in work mode"
+[ -L "$TEST_HOME/.claude/skills/ida-vm" ] && fail "personal-only ida-vm linked in work mode"
+echo "✓ work mode syncs local skills into every farm; personal-only skills skipped"
+
+mkdir -p "$TEST_HOME/.agents/skills/nest-example"
+echo "# nest" >"$TEST_HOME/.agents/skills/nest-example/SKILL.md"
+ln -s "$TEST_HOME/.agents/skills/nest-example" "$TEST_HOME/.claude/skills/nest-example"
+run_setup work
+for farm in "${FARMS[@]}"; do
+	[ -e "$TEST_HOME/$farm/nest-example" ] && fail "$farm/nest-example linked; nest-* come from the marketplace"
+done
+[ -f "$TEST_HOME/.agents/skills/nest-example/SKILL.md" ] || fail "nest-example removed from the global root"
+echo "✓ nest-* skills stay in the global root for OpenCode and are never linked into the farms"
+
+mkdir -p "$TEST_HOME/.agents/skills/agent-browser"
+echo "# ab" >"$TEST_HOME/.agents/skills/agent-browser/SKILL.md"
+run_setup personal
+[ -L "$TEST_HOME/.claude/skills/agent-browser" ] || fail "agent-browser not linked in personal mode"
+run_setup work
+[ -e "$TEST_HOME/.agents/skills/agent-browser" ] && fail "third-party agent-browser kept in work mode"
+for farm in "${FARMS[@]}"; do
+	[ -L "$TEST_HOME/$farm/agent-browser" ] && fail "$farm/agent-browser still linked in work mode"
+done
+echo "✓ third-party agent-browser is removed on work, kept on personal"
 
 [ -f "$TEST_HOME/.claude/skills/hand-installed/SKILL.md" ] || fail "hand-installed real skill dir was deleted"
 [ -L "$TEST_HOME/.cursor/skills/external-example" ] || fail "external link was deleted"
@@ -48,12 +69,8 @@ echo "✓ work mode syncs nest-* skills into every farm; personal-only skills sk
 echo "✓ prune removes dangling links only; real dirs and external links survive"
 
 run_setup personal
-[ -e "$TEST_HOME/.agents/skills/nest-mui" ] && fail "nest-mui kept in personal mode"
-for farm in "${FARMS[@]}"; do
-	[ -L "$TEST_HOME/$farm/nest-mui" ] && fail "$farm/nest-mui link kept in personal mode"
-done
-[ -f "$TEST_HOME/.claude/skills/win11-vm/SKILL.md" ] || fail "win11-vm missing in personal mode"
-echo "✓ switching to personal removes nest-* skills; personal-only skills synced"
+[ -f "$TEST_HOME/.claude/skills/ida-vm/SKILL.md" ] || fail "ida-vm missing in personal mode"
+echo "✓ switching to personal syncs personal-only skills"
 
 # Omarchy ships a diagnose-crash too: the local copy wins, with no stray link inside it; other Omarchy skills link.
 run_setup personal
@@ -79,4 +96,4 @@ fi
 [ -d "$TEST_HOME/.claude/skills" ] && fail "setup.sh linked farms before refusing"
 echo "✓ refuses to sync when ~/.agents resolves inside the repo"
 
-echo "All 6 tests passed"
+echo "All 8 tests passed"
