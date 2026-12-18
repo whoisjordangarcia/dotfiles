@@ -1,0 +1,3 @@
+# Rex plugins: owner/repo pinned-commit. Cloned by script/rex/setup.sh, loaded by configs/rex/init.lua,
+# updated with script/rex/update-plugins.sh (review the log it prints, then commit this file).
+alecharmon/rex-annotate 70a861782e44c2fa0df699cbbc8652bd5d7ae022

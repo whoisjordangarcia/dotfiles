@@ -83,6 +83,13 @@ a bare shell too — no global git identity, no UTF-8 locale, a clone outside `~
   for extra per-project rules. → `#claude-instructions-claudemd-workpersonal-split`
 - **Themes**: the slug is the *filename* (`custom:catppuccin-mocha`); picking one silently disables `"theme": "auto"`,
   so both settings files ship `auto`. Don't "fix" auto by exporting `COLORFGBG`. → `#claude-code-themes-custom`
+- **Vendored Claude mods**: third-party plugins in `configs/claude/plugins/vendor.txt` are plain-source copies at a
+  pinned commit (never a release zip), loaded through `CLAUDE_CODE_PLUGIN_DIRS` (`:`-separated) in both settings
+  files. Don't edit them in place; `script/claude/vendor-plugins.sh --update [name]` prints upstream's new commits,
+  re-copies and moves the pin — read that log before committing. A fifth column drops paths: impeccable ships without
+  its `hooks/` (they ran a downloaded engine on every edit and Stop), and `IMPECCABLE_NO_TELEMETRY=1` stays set.
+  Anthropic's official and vendor-owned marketplaces (cloudflare, Nest) stay as marketplace installs.
+  Rex plugins work the same way: `configs/rex/plugins.txt` + `script/rex/update-plugins.sh`.
 - **Agent skills**: `configs/skills/` is the canonical set, *copied* into `~/.agents/skills` and symlinked from there
   into each harness. `~/.agents` must be a real directory — as a symlink into `configs/agents` every sync and every
   `npx skills add` landed in the repo (`script/agents/setup.sh` converts it, `script/skills/setup.sh` refuses to run); personal-only

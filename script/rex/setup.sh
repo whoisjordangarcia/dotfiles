@@ -23,6 +23,20 @@ for helper in rexrun show-report; do
 	link_file "$SCRIPT_DIR/../../configs/rex/bin/$helper" "$HOME/.local/bin/$helper"
 done
 
+# Rex plugins (loaded by init.lua): one `owner/repo commit` per line in configs/rex/plugins.txt.
+# Each is checked out detached at its pinned commit, so nothing upstream runs before you have read it;
+# script/rex/update-plugins.sh shows what changed upstream and moves the pins.
+PLUGINS="$HOME/.local/share/rex/plugins"
+while read -r repo commit; do
+	[[ -z "$repo" || "$repo" == \#* ]] && continue
+	dir="$PLUGINS/$repo"
+	[[ -d "$dir/.git" ]] || git clone -q "https://github.com/$repo" "$dir"
+	if [[ "$(git -C "$dir" rev-parse HEAD)" != "$commit" ]]; then
+		git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$dir" fetch -q origin
+		git -C "$dir" checkout -q --detach "$commit" && info "rex plugin $repo at ${commit:0:7}"
+	fi
+done <"$SCRIPT_DIR/../../configs/rex/plugins.txt"
+
 # Automatic tab names (configs/rex/autoname.lua) and the floating Todo + Claude panes
 # (configs/rex/todo-float.lua) need a long-running `rex do`; event handlers and timers
 # can't live in init.lua. macOS keeps each alive with launchd.

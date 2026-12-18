@@ -7,11 +7,12 @@
     "AGENT_BROWSER_MAX_OUTPUT": "20000",
     "AGENT_BROWSER_SCREENSHOT_FORMAT": "jpeg",
     "AGENT_BROWSER_SCREENSHOT_QUALITY": "70",
-    "CLAUDE_CODE_PLUGIN_DIRS": "~/dev/dotfiles/configs/claude/plugins/statusline-mod",
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/dev/dotfiles/configs/claude/plugins/statusline-mod:~/dev/dotfiles/configs/claude/plugins/impeccable",
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
     "DISABLE_ERROR_REPORTING": "1",
     "DISABLE_FEEDBACK_COMMAND": "1",
-    "DISABLE_TELEMETRY": "1"
+    "DISABLE_TELEMETRY": "1",
+    "IMPECCABLE_NO_TELEMETRY": "1"
   },
   "attribution": {
     "commit": "",
@@ -133,8 +134,6 @@
     "padding": 0
   },
   "enabledPlugins": {
-    "impeccable@impeccable": true,
-    "superpowers@superpowers-marketplace": true,
     "nest-yoda-sign-in@nest-genomics-skills": true,
     "nest-agent-browser@nest-genomics-skills": true,
     "nest-build-release-demo@nest-genomics-skills": true,
@@ -154,22 +153,10 @@
     "nest-pr@nest-genomics-skills": true,
     "nest-humanizer@nest-genomics-skills": true,
     "nest-posthog@nest-genomics-skills": true,
-    "explanatory-output-style@claude-plugins-official": true
+    "explanatory-output-style@claude-plugins-official": true,
+    "superpowers@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
-    "impeccable": {
-      "source": {
-        "source": "github",
-        "repo": "pbakaus/impeccable"
-      }
-    },
-    "superpowers-marketplace": {
-      "source": {
-        "source": "github",
-        "repo": "obra/superpowers-marketplace"
-      },
-      "autoUpdate": true
-    },
     "nest-genomics-skills": {
       "source": {
         "source": "github",

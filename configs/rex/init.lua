@@ -281,17 +281,14 @@ rex.set("resume.trust.nvim_files", {
 -- agent diff review, toggled with cmd+shift+e (set in ~/.config/rex/rexdiff.lua).
 pcall(require, "rexdiff")
 
--- Amber plugin manager (https://github.com/rawnly/amber, installed with its install.sh).
--- After adding a plugin here, run `amber install`.
-local amber_ok, amber = pcall(dofile, (os.getenv("HOME") or "") .. "/.local/share/rex/amber/amber.lua")
-if amber_ok then
-  amber.setup({
-    plugins = {
-      -- Answer agent output line by line: cmd+shift+m annotate mode, cmd+shift+enter paste.
-      -- Review is moved off cmd+shift+r (tab rename) and stays in the palette.
-      -- The repo keeps annotate.lua at its root; Amber loads from lua/, so build copies it there.
-      { "alecharmon/rex-annotate", main = "annotate", opts = { keys = { review = false } },
-        build = "mkdir -p lua && cp annotate.lua lua/ && grep -qx lua/ .git/info/exclude || echo lua/ >> .git/info/exclude" },
-    },
-  })
+-- Rex plugins: plain Git checkouts pinned in configs/rex/plugins.txt, cloned by script/rex/setup.sh
+-- into ~/.local/share/rex/plugins/<owner>/<repo>; script/rex/update-plugins.sh moves the pins.
+local plugins = (os.getenv("HOME") or "") .. "/.local/share/rex/plugins/"
+local function plugin(repo, main, opts)
+  package.path = plugins .. repo .. "/?.lua;" .. package.path
+  local ok, mod = pcall(require, main)
+  if ok then mod.setup(opts) end
 end
+-- rex-annotate: answer agent output line by line (cmd+shift+m annotate mode, cmd+shift+enter paste).
+-- Review is moved off cmd+shift+r (tab rename) and stays in the palette.
+plugin("alecharmon/rex-annotate", "annotate", { keys = { review = false } })

@@ -2,11 +2,12 @@
   "$schema": "./settings.schema.json",
   "cleanupPeriodDays": 36500,
   "env": {
-    "CLAUDE_CODE_PLUGIN_DIRS": "~/dev/dotfiles/configs/claude/plugins/statusline-mod",
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/dev/dotfiles/configs/claude/plugins/statusline-mod:~/dev/dotfiles/configs/claude/plugins/filetree:~/dev/dotfiles/configs/claude/plugins/prismantis:~/dev/dotfiles/configs/claude/plugins/image-view:~/dev/dotfiles/configs/claude/plugins/impeccable",
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
     "DISABLE_ERROR_REPORTING": "1",
     "DISABLE_FEEDBACK_COMMAND": "1",
-    "DISABLE_TELEMETRY": "1"
+    "DISABLE_TELEMETRY": "1",
+    "IMPECCABLE_NO_TELEMETRY": "1"
   },
   "attribution": {
     "commit": "",
@@ -105,39 +106,18 @@
   "enabledPlugins": {
     "code-simplifier@claude-plugins-official": true,
     "explanatory-output-style@claude-plugins-official": true,
-    "impeccable@impeccable": true,
-    "superpowers@superpowers-marketplace": true,
     "claude-security@claude-plugins-official": true,
     "cloudflare@cloudflare": true,
     "claude-md-management@claude-plugins-official": false,
-    "claude-mem@thedotmack": false,
     "code-review@claude-plugins-official": false,
     "commit-commands@claude-plugins-official": false,
     "context7@claude-plugins-official": false,
-    "infracost@infracost": false,
     "swift-lsp@claude-plugins-official": false,
     "typescript-lsp@claude-plugins-official": false,
-    "firecrawl@claude-plugins-official": true
+    "firecrawl@claude-plugins-official": true,
+    "superpowers@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
-    "impeccable": {
-      "source": {
-        "source": "github",
-        "repo": "pbakaus/impeccable"
-      }
-    },
-    "superpowers-marketplace": {
-      "source": {
-        "source": "github",
-        "repo": "obra/superpowers-marketplace"
-      }
-    },
-    "infracost": {
-      "source": {
-        "source": "github",
-        "repo": "infracost/claude-skills"
-      }
-    },
     "cloudflare": {
       "source": {
         "source": "github",

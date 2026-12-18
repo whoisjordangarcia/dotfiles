@@ -9,12 +9,13 @@ source "$SCRIPT_DIR/../common/log.sh"
 # browser drawn inside the terminal (Rex, Ghostty, kitty, tmux …). The installer
 # puts a checksum-verified bundle in ~/.local/share/terminal-browser and a
 # launcher in ~/.local/bin, which isn't necessarily on this child's PATH — so
-# check the path too, or a re-run reinstalls every time. Upgrades go through
-# `terminal-browser upgrade`, not a re-run of this module.
+# check the path too, or a re-run reinstalls every time. A re-run upgrades: `upgrade` is a no-op
+# when current, and it also links the bundled agent skill into ~/.agents/skills and each harness,
+# so the skill always matches the binary (it is not one of configs/skills).
 TB="$HOME/.local/bin/terminal-browser"
 
 if command -v terminal-browser &>/dev/null || [[ -x "$TB" ]]; then
-	debug "terminal-browser is already installed, skipping installation..."
+	"$TB" upgrade </dev/null || warn "terminal-browser upgrade failed"
 else
 	info "Installing terminal-browser..."
 	# Skip the installer's trailing `setup`: it installs agent skills, which

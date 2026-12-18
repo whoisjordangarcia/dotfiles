@@ -1,0 +1,12 @@
+# Third-party Claude Code plugins (mods) vendored into configs/claude/plugins/<name>, loaded through
+# CLAUDE_CODE_PLUGIN_DIRS in settings.{personal,work}.json. All MIT; each keeps its LICENSE.
+# name  owner/repo  pinned-commit  subdir-of-repo-holding-the-plugin  [paths-to-drop,comma-separated]
+# Restore the pinned copies: script/claude/vendor-plugins.sh
+# Pull upstream (prints the new commits, re-copies, moves the pin): script/claude/vendor-plugins.sh --update [name]
+image-view  jarrodwatts/claude-image-view    370b8e7bc0708bebe9762e63534f7ca18bc3e802  .
+prismantis  NahumLitvin/prismantis           894eb53051c0c950d97acbeac8d4ec470d878c4e  plugin
+filetree    data-goblin/claude-code-filetree a952fb21c30c0a14e0355f984a9fa2004910a72f  .
+# impeccable: hooks/ dropped — upstream runs its downloaded engine at session start, after every Edit/Write
+# and at every Stop. Without them the engine (checksum-pinned, from GitHub releases) only runs when you
+# invoke /impeccable. impeccable.cmd (Windows-only, CRLF) is dropped too: the repo forces LF. IMPECCABLE_NO_TELEMETRY=1 in settings turns off its usage pings.
+impeccable  pbakaus/impeccable               e27f603ee6259fd7a7bc1429b9006a1bb3f16bca  plugin  hooks,skills/impeccable/scripts/impeccable.cmd
