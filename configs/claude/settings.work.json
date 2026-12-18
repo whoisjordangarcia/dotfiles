@@ -73,7 +73,13 @@
       "Read(~/.zshrc-modules/.zshrc.sec)",
       "Read(~/.zshrc-sec)"
     ],
-    "ask": [],
+    "ask": [
+      "Bash(*prd-account-administrator-role*)",
+      "Bash(*nest-prd*)",
+      "Bash(*prd.tfvars*)",
+      "Bash(*prd-secrets.tfvars*)",
+      "Bash(*run-terraform-apply.sh* prd*)"
+    ],
     "defaultMode": "auto"
   },
   "hooks": {
@@ -85,16 +91,6 @@
             "type": "command",
             "command": "[ -n \"${SUPACODE_SURFACE_ID:-}\" ] && { __ppid=$(ps -o ppid= -p $$ 2>/dev/null | tr -d '[:space:]'); __tty=$(ps -o tty= -p \"$__ppid\" 2>/dev/null | tr -d '[:space:]'); case \"$__tty\" in *[0-9]*) __tty=\"/dev/${__tty#/dev/}\";; *) __tty=\"/dev/tty\";; esac; __sp=\"\"; [ -n \"${SUPACODE_SOCKET_PATH:-}\" ] && [ -n \"$__ppid\" ] && __sp=\";pid=$__ppid\"; printf '\\033]3008;start=claude;event=awaiting_input%s\\033\\\\' \"$__sp\" > \"$__tty\"; __in=$(cat); __t=$(printf '%s' \"$__in\" | LC_ALL=C awk -v keys=\"title\" -v budget=160 'function ws(c){return c==\" \"||c==\"\\t\"||c==\"\\n\"||c==\"\\r\"}function fv(s,key,  p,i,n,c,o,e){p=\"\\\"\"key\"\\\"\";i=index(s,p);if(i==0)return \"\";i+=length(p);n=length(s);while(i<=n){if(ws(substr(s,i,1)))i++;else break}if(substr(s,i,1)!=\":\")return \"\";i++;while(i<=n){if(ws(substr(s,i,1)))i++;else break}if(substr(s,i,1)!=\"\\\"\")return \"\";i++;o=\"\";e=0;while(i<=n){c=substr(s,i,1);if(e){o=o c;e=0;i++;continue}if(c==\"\\\\\"){o=o c;e=1;i++;continue}if(c==\"\\\"\")break;o=o c;i++}return o}{d=d $0}END{n=split(keys,ks,\",\");v=\"\";for(j=1;j<=n;j++){v=fv(d,ks[j]);if(v!=\"\")break}if(length(v)>budget+0)v=substr(v,1,budget+0);printf \"%s\",v}' | base64 | tr -d '\\n'); __b=$(printf '%s' \"$__in\" | LC_ALL=C awk -v keys=\"message,last_assistant_message,assistant_response\" -v budget=1000 'function ws(c){return c==\" \"||c==\"\\t\"||c==\"\\n\"||c==\"\\r\"}function fv(s,key,  p,i,n,c,o,e){p=\"\\\"\"key\"\\\"\";i=index(s,p);if(i==0)return \"\";i+=length(p);n=length(s);while(i<=n){if(ws(substr(s,i,1)))i++;else break}if(substr(s,i,1)!=\":\")return \"\";i++;while(i<=n){if(ws(substr(s,i,1)))i++;else break}if(substr(s,i,1)!=\"\\\"\")return \"\";i++;o=\"\";e=0;while(i<=n){c=substr(s,i,1);if(e){o=o c;e=0;i++;continue}if(c==\"\\\\\"){o=o c;e=1;i++;continue}if(c==\"\\\"\")break;o=o c;i++}return o}{d=d $0}END{n=split(keys,ks,\",\");v=\"\";for(j=1;j<=n;j++){v=fv(d,ks[j]);if(v!=\"\")break}if(length(v)>budget+0)v=substr(v,1,budget+0);printf \"%s\",v}' | base64 | tr -d '\\n'); printf '\\033]3008;start=claude;kind=notify;title=%s;body=%s\\033\\\\' \"$__t\" \"$__b\" > \"$__tty\"; } >/dev/null 2>&1 || true # supacode-managed-hook",
             "timeout": 10
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "'/Users/nest/.ghostmux/agent-hook.sh' claude",
-            "timeout": 5,
-            "async": true
           }
         ]
       }
@@ -126,27 +122,6 @@
       {
         "matcher": "Bash",
         "hooks": [
-          {
-            "type": "command",
-            "if": "Bash(curl *)",
-            "command": "python3 ~/.claude/hooks/curl-ask-nonlocal.py",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "jq -r '.tool_input.command // \"\"' | grep -qiF 'prd-account-administrator-role' && printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"Production AWS profile (prd-account-administrator-role) detected - confirm before running against prod.\"}}' || true",
-            "statusMessage": "Checking for prod AWS profile"
-          },
-          {
-            "type": "command",
-            "command": "jq -r '.tool_input.command // \"\"' | grep -qiE 'nest-prd|prd(-secrets)?\\.tfvars|run-terraform-apply\\.sh.*[[:space:]]prd([[:space:]]|$)' && printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"Terraform nest-prd (PRODUCTION) workspace operation detected — review carefully before approving. Per the NEVER-touch-prod rule, prefer running prod terraform manually.\"}}' || true",
-            "statusMessage": "Checking for terraform nest-prd workspace"
-          },
           {
             "type": "command",
             "command": "python3 \"$HOME/.claude/hooks/touchid-gate.py\"",
@@ -190,16 +165,6 @@
     ],
     "SessionStart": [
       {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash '/Users/nest/.claude/hooks/herdr-agent-state.sh' session",
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "hooks": [
           {
             "type": "command",
@@ -236,16 +201,6 @@
             "timeout": 10
           }
         ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "'/Users/nest/.ghostmux/agent-hook.sh' claude",
-            "timeout": 5,
-            "async": true
-          }
-        ]
       }
     ],
     "UserPromptSubmit": [
@@ -255,16 +210,6 @@
             "type": "command",
             "command": "[ -n \"${SUPACODE_SURFACE_ID:-}\" ] && { __ppid=$(ps -o ppid= -p $$ 2>/dev/null | tr -d '[:space:]'); __tty=$(ps -o tty= -p \"$__ppid\" 2>/dev/null | tr -d '[:space:]'); case \"$__tty\" in *[0-9]*) __tty=\"/dev/${__tty#/dev/}\";; *) __tty=\"/dev/tty\";; esac; __sp=\"\"; [ -n \"${SUPACODE_SOCKET_PATH:-}\" ] && [ -n \"$__ppid\" ] && __sp=\";pid=$__ppid\"; printf '\\033]3008;start=claude;event=busy%s\\033\\\\' \"$__sp\" > \"$__tty\"; } >/dev/null 2>&1 || true # supacode-managed-hook",
             "timeout": 10
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "'/Users/nest/.ghostmux/agent-hook.sh' claude",
-            "timeout": 5,
-            "async": true
           }
         ]
       }
@@ -379,6 +324,16 @@
   "cleanupPeriodDays": 90,
   "maxProseWidth": 100,
   "autoMode": {
+    "environment": [
+      "$defaults",
+      "Machine: the user's work macOS laptop at Nest Genomics; repos under ~/dev are work checkouts",
+      "Source control: the Nest-Genomics org on GitHub and every repo under it; pushing to the user's own jordan/* branches and opening PRs there is routine",
+      "Trusted domains: github.com/Nest-Genomics, linear.app/nest-genomics, local dev hosts (localhost, dev.*.nestgenomics.com)",
+      "AWS: tst-* and stg-* accounts and profiles are non-production and fine for investigation; prd-* accounts, profiles and roles are production",
+      "Sensitive data: patient data and PHI live only in production systems; never copy it out of AWS or into notes, tickets, chat or third-party services",
+      "Sensitive remote targets: any host, namespace, account or container whose name carries prd, prod or production as a whole word or name segment",
+      "curl and other HTTP requests to localhost / loopback addresses are routine local development"
+    ],
     "soft_deny": [
       "$defaults",
       "Reading any production AWS resource (CloudWatch, Elasticsearch, databases, S3) via a prd-* or prod profile, role, or account, unless the user explicitly asked for that specific read"

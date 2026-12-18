@@ -42,10 +42,9 @@ PROMPT_TIMEOUT_SECS = 90
 # and `curl | sh` stay gated: there the point is proving a human approved it.
 AUTO_MODE_DEFERS = {"git force push", "recursive delete of home/root path"}
 
-# Plain curl belongs to curl-ask-nonlocal.py in every mode: it allows a plain
-# loopback call, asks for any other host, and goes quiet in auto so the
-# classifier judges it. An "ask" here outranked its "allow" (ask beats allow),
-# so even `curl localhost:3000` prompted outside auto. The pattern stays in
+# Plain curl is left to the permission flow in every mode: auto mode's
+# classifier judges it (the autoMode environment marks loopback as routine).
+# An "ask" here prompted even for `curl localhost:3000`. The pattern stays in
 # gate_patterns.py because the codex hook still uses it.
 CLAUDE_DEFERS = {"curl (network call)"}
 
