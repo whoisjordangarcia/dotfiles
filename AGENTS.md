@@ -38,7 +38,8 @@ design: there is no fuzzy fallback). `unused/` holds parked configs and modules;
 
 Each of these pins behaviour you cannot see by reading the code; the rationale and the extra traps are in the
 reference doc. `.claude/hooks/on-stop.sh` (a Stop hook) runs the suites matching your uncommitted changes before a
-session can finish, following this table — change both together.
+session can finish, following this table — change both together. `.githooks/pre-commit` runs `./bin/dot test` on
+every commit (enabled by `script/git/setup.sh`).
 
 | Change | Run |
 |---|---|

@@ -1,0 +1,8 @@
+#!/bin/bash
+# Every suite before each commit, as CI runs them. Enabled per clone by
+# script/git/setup.sh (core.hooksPath=.githooks).
+# git exports GIT_DIR, GIT_INDEX_FILE etc. to hooks; tests that build scratch
+# repos would otherwise run their git commands against this repo's index.
+root=$(git rev-parse --show-toplevel) || exit 1
+unset $(git rev-parse --local-env-vars)
+exec "$root/bin/dot" test

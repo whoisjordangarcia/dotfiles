@@ -142,3 +142,7 @@ if [[ -n "$DOT_NAME" && -n "$DOT_EMAIL" ]]; then
 	git config --global user.email "$DOT_EMAIL"
 	success "Git configured: $DOT_NAME <$DOT_EMAIL>"
 fi
+
+# This repo's own pre-commit (.githooks/pre-commit runs every suite). Local to
+# the dotfiles clone; other repos keep their hooks.
+git -C "$SCRIPT_DIR/../.." config core.hooksPath .githooks
