@@ -28,10 +28,10 @@ A comment is **load-bearing** when deleting it costs a competent reader somethin
 
 - **Never write `Co-Authored-By: Claude …`, "Generated with Claude Code", or any AI attribution** into a commit message or PR body. `attribution`/`includeCoAuthoredBy` in settings only stop the automatic one; this covers the ones typed by hand.
 
-## Production (AWS) — hard rule
+## Production (AWS)
 
-- **NEVER touch production.** No writes, mutations, deploys, deletes, or reindexing against any prod resource, ever.
-- **Ask before even *reading* prod** (CloudWatch, ES, DB, S3). `prd-account-administrator-role` and prod profiles need explicit per-instance approval. Investigate in stg/tst/dev by default.
+- Don't change production: no writes, deploys, deletes or reindexing against a prod resource, because a mistake there reaches patients' data and can't be rolled back. Auto mode hard-denies it and the prd profiles and terraform workspaces prompt (`settings.work.json`); this sentence is for sessions that don't load those settings.
+- Ask before reading prod too (CloudWatch, ES, DB, S3), naming the specific read. Investigate in stg/tst/dev by default.
 - **Use `management-account-administrator-role` only when a task cannot be done without it.** Default to the env profile (`tst-`/`stg-account-administrator-role`). When management is genuinely required (Terraform state backend, Route53), say why before asking me to log into it.
 
 ## Git workflow
@@ -40,7 +40,7 @@ A comment is **load-bearing** when deleting it costs a competent reader somethin
 - PR titles use conventional commit format with the ticket in parentheses: `feat(NES-1234): description`, `fix(…)`, `docs(…)`, `chore(…)`.
 - **Feature work happens in worktrees off the latest `release/*`, never `main`.** Keep the main working copy on the current active `release/X.Y.Z`.
 - Auto-merging on the Nest repo uses `--merge`; the repo rejects squash merges.
-- **A failing pre-commit hook means fix the underlying issue.** Never `--no-verify`.
+- A failing pre-commit hook means fixing the underlying issue, not skipping it (`--no-verify` is a deny rule).
 - **Any PR action — opening, marking ready, labelling, listing or reporting, stacking, or new commits landing on an open PR — read `~/.claude/docs/nest-prs.md` first.** In short: run `nest-sequester-review` locally and open the PR only after a clean pass (every push to an open PR burns GitHub Actions runners); `sequester-approved` only from a clean pass with fixes pushed; report PRs as link + title + Linear link + base branch; propose a stack, never start one.
 
 ## Linear
@@ -50,7 +50,7 @@ A comment is **load-bearing** when deleting it costs a competent reader somethin
 
 ## Slack
 
-- **Show me the draft and destination before posting anything as me; send only after I approve.**
+- Show me the draft and destination before posting anything as me, and send only after I approve: it goes out under my name (auto mode soft-denies unapproved posts to Slack, Linear and GitHub).
 
 ## Progress — rexpad
 

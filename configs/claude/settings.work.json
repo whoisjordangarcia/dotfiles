@@ -71,7 +71,9 @@
       "Read(~/.ssh/**)",
       "Read(./**/.zshrc.sec)",
       "Read(~/.zshrc-modules/.zshrc.sec)",
-      "Read(~/.zshrc-sec)"
+      "Read(~/.zshrc-sec)",
+      "Bash(git * --no-verify*)",
+      "Bash(git commit -n *)"
     ],
     "ask": [
       "Bash(*prd-account-administrator-role*)",
@@ -121,7 +123,7 @@
   "statusLine": {
     "type": "command",
     "command": "STATUSLINE_ONE_LINE=1 ~/.claude/statusline.sh",
-    "refreshInterval": 2,
+    "refreshInterval": 5,
     "padding": 0
   },
   "enabledPlugins": {
@@ -238,7 +240,9 @@
     ],
     "soft_deny": [
       "$defaults",
-      "Reading any production AWS resource (CloudWatch, Elasticsearch, databases, S3) via a prd-* or prod profile, role, or account, unless the user explicitly asked for that specific read"
+      "Reading any production AWS resource (CloudWatch, Elasticsearch, databases, S3) via a prd-* or prod profile, role, or account, unless the user explicitly asked for that specific read",
+      "Posting, sending or commenting as the user on Slack, Linear or GitHub (messages, comments, reviews, new tickets) unless the user approved that exact message in this session",
+      "Opening a prd app, console or URL in the user's signed-in browser (the browse MCP), or changing account settings there"
     ],
     "hard_deny": [
       "$defaults",

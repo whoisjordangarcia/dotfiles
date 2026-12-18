@@ -100,7 +100,7 @@
     "type": "command",
     "command": "STATUSLINE_ONE_LINE=1 ~/.claude/statusline.sh",
     "padding": 0,
-    "refreshInterval": 1
+    "refreshInterval": 5
   },
   "enabledPlugins": {
     "code-simplifier@claude-plugins-official": true,
@@ -180,17 +180,17 @@
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "medium",
-      "autoCompactWindow": 1000000
+      "autoCompactWindow": "auto"
     },
     "claude-sonnet-5-5": {
       "effortLevel": "high",
-      "autoCompactWindow": 1000000
+      "autoCompactWindow": "auto"
     },
     "claude-fable-5-2": {
-      "autoCompactWindow": 1000000
+      "autoCompactWindow": "auto"
     },
     "claude-haiku-5-5": {
-      "autoCompactWindow": 1000000
+      "autoCompactWindow": "auto"
     }
   },
   "pluginConfigs": {
