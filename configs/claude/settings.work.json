@@ -20,7 +20,6 @@
   },
   "permissions": {
     "allow": [
-      "Bash(gh api *)",
       "Bash(gh pr checks *)",
       "Bash(gh pr diff *)",
       "Bash(gh pr list *)",
@@ -28,13 +27,11 @@
       "Bash(gh run view *)",
       "Bash(git add *)",
       "Bash(git branch *)",
-      "Bash(git checkout *)",
       "Bash(git commit *)",
       "Bash(git diff *)",
       "Bash(git fetch *)",
       "Bash(git log *)",
       "Bash(git pull *)",
-      "Bash(git stash *)",
       "Bash(git status *)",
       "Bash(docker build *)",
       "Bash(npm info *)",
@@ -73,9 +70,18 @@
       "Read(~/.zshrc-modules/.zshrc.sec)",
       "Read(~/.zshrc-sec)",
       "Bash(git * --no-verify*)",
-      "Bash(git commit -n *)"
+      "Bash(git commit -n *)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git stash drop *)",
+      "Bash(git stash clear*)",
+      "Bash(git clean *)",
+      "Bash(git restore *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)"
     ],
     "ask": [
+      "Bash(git push *)",
       "Bash(*prd-account-administrator-role*)",
       "Bash(*nest-prd*)",
       "Bash(*prd.tfvars*)",
@@ -127,17 +133,12 @@
     "padding": 0
   },
   "enabledPlugins": {
-    "code-simplifier@claude-plugins-official": false,
-    "explanatory-output-style@claude-plugins-official": true,
     "impeccable@impeccable": true,
-    "mattpocock-skills@claude-plugins-official": false,
     "superpowers@superpowers-marketplace": true,
-    "swift-lsp@claude-plugins-official": false,
-    "typescript-lsp@claude-plugins-official": false,
     "nest-yoda-sign-in@nest-genomics-skills": true,
     "nest-agent-browser@nest-genomics-skills": true,
     "nest-build-release-demo@nest-genomics-skills": true,
-    "nest-factory@nest-genomics-skills": true,
+    "nest-factory@nest-genomics-skills": false,
     "nest-gpt-code-review@nest-genomics-skills": true,
     "nest-gpt-validate-plan@nest-genomics-skills": true,
     "nest-grill-with-docs@nest-genomics-skills": true,
@@ -149,7 +150,11 @@
     "nest-release@nest-genomics-skills": true,
     "nest-slite@nest-genomics-skills": true,
     "nest-summary-html@nest-genomics-skills": true,
-    "nest-web-design-guidelines@nest-genomics-skills": true
+    "nest-web-design-guidelines@nest-genomics-skills": true,
+    "nest-pr@nest-genomics-skills": true,
+    "nest-humanizer@nest-genomics-skills": true,
+    "nest-posthog@nest-genomics-skills": true,
+    "explanatory-output-style@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "impeccable": {
@@ -207,18 +212,18 @@
       "effortLevel": "medium"
     },
     "claude-opus-5-5": {
-      "effortLevel": "high"
+      "effortLevel": "medium"
     }
   },
   "autoCompactWindow": 400000,
   "autoUpdatesChannel": "latest",
-  "tui": "default",
+  "tui": "fullscreen",
   "showThinkingSummaries": true,
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
   "theme": "auto",
-  "verbose": true,
-  "preferredNotifChannel": "ghostty",
+  "verbose": false,
+  "preferredNotifChannel": "auto",
   "autoCompactEnabled": true,
   "skipAutoPermissionPrompt": true,
   "useAutoModeDuringPlan": true,
@@ -230,7 +235,7 @@
   "autoMode": {
     "environment": [
       "$defaults",
-      "Machine: the user's work macOS laptop at Nest Genomics; repos under ~/dev are work checkouts",
+      "Machine: the user's work macOS laptop at Nest Genomics; repos under ~/projects are work checkouts",
       "Source control: the Nest-Genomics org on GitHub and every repo under it; pushing to the user's own jordan/* branches and opening PRs there is routine",
       "Trusted domains: github.com/Nest-Genomics, linear.app/nest-genomics, local dev hosts (localhost, dev.*.nestgenomics.com)",
       "AWS: tst-* and stg-* accounts and profiles are non-production and fine for investigation; prd-* accounts, profiles and roles are production",
@@ -241,8 +246,8 @@
     "soft_deny": [
       "$defaults",
       "Reading any production AWS resource (CloudWatch, Elasticsearch, databases, S3) via a prd-* or prod profile, role, or account, unless the user explicitly asked for that specific read",
-      "Posting, sending or commenting as the user on Slack, Linear or GitHub (messages, comments, reviews, new tickets) unless the user approved that exact message in this session",
-      "Opening a prd app, console or URL in the user's signed-in browser (the browse MCP), or changing account settings there"
+      "Posting, sending or commenting as the user on Slack, Linear or GitHub (messages, comments, reviews, new tickets) unless the user approved that exact message in this session. Exception: a Linear comment whose text starts with '🤖 Agent:' (the nest repo's blocker/question convention) is allowed without approval",
+      "Opening a prd app, console or URL in the user's signed-in browser (the browse MCP), or changing account settings there. Exception: prd Yoda (yoda.nestgenomics.com) for a story edit the user asked for by name in this session"
     ],
     "hard_deny": [
       "$defaults",
@@ -255,5 +260,13 @@
         "instructionFiles": "claude-md-and-agents-md"
       }
     }
-  }
+  },
+  "timeFormat": "12-hour",
+  "prefersReducedMotion": true,
+  "terminalProgressBarEnabled": true,
+  "worktree": {
+    "baseRef": "fresh"
+  },
+  "enableWorkflows": false,
+  "workflowKeywordTriggerEnabled": false
 }

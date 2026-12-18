@@ -54,6 +54,14 @@
               "description": "Optional timeout in seconds (default: 600; lowered to 30 on UserPromptSubmit and 10 on MessageDisplay)",
               "exclusiveMinimum": 0
             },
+            "onFailure": {
+              "type": "string",
+              "enum": [
+                "continue",
+                "block"
+              ],
+              "description": "Whether the action that triggered the hook goes ahead when the hook fails: it can't start, exits with a code other than 0 or 2, times out, or prints invalid JSON. \"block\" does what exit code 2 does on that event, and denies the request on PermissionRequest. Leaving it unset isn't always the same as \"continue\". No effect on Stop, SubagentStop, TaskCompleted, and TeammateIdle hooks, or when async or asyncRewake is set. Requires Claude Code v2.1.295 or later. See https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails"
+            },
             "async": {
               "type": "boolean",
               "description": "Run this hook asynchronously without blocking Claude Code"
@@ -207,6 +215,14 @@
               "description": "Optional timeout in seconds (default: 600; lowered to 30 on UserPromptSubmit and 10 on MessageDisplay)",
               "exclusiveMinimum": 0
             },
+            "onFailure": {
+              "type": "string",
+              "enum": [
+                "continue",
+                "block"
+              ],
+              "description": "Whether the action that triggered the hook goes ahead when the hook fails: the connection fails, the response status isn't 2xx, it times out, or the response body is invalid. \"block\" does what exit code 2 does on that event, and denies the request on PermissionRequest. No effect on Stop, SubagentStop, TaskCompleted, and TeammateIdle hooks. Requires Claude Code v2.1.295 or later. See https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails"
+            },
             "if": {
               "type": "string",
               "description": "Optional permission-rule-syntax filter. Evaluated only on tool-related events (PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, PermissionDenied); on other events a hook with `if` set never runs. See https://code.claude.com/docs/en/hooks-guide#filter-hooks-with-matchers"
@@ -251,6 +267,14 @@
               "type": "number",
               "description": "Optional timeout in seconds (default: 600; lowered to 30 on UserPromptSubmit and 10 on MessageDisplay)",
               "exclusiveMinimum": 0
+            },
+            "onFailure": {
+              "type": "string",
+              "enum": [
+                "continue",
+                "block"
+              ],
+              "description": "Whether the action that triggered the hook goes ahead when the hook fails: the server isn't connected, the tool returns an error, it times out, or the output is invalid. \"block\" does what exit code 2 does on that event, and denies the request on PermissionRequest. No effect on Stop, SubagentStop, TaskCompleted, and TeammateIdle hooks. Requires Claude Code v2.1.328 or later. See https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails"
             },
             "if": {
               "type": "string",
@@ -2508,6 +2532,10 @@
             "disable"
           ],
           "description": "Set to \"disable\" to prevent auto mode from being activated. Removes `auto` from the Shift+Tab cycle and rejects `--permission-mode auto` at startup. Most useful in managed settings where users cannot override it. See https://code.claude.com/docs/en/permissions"
+        },
+        "blockWritesOutsideWorkingDirectories": {
+          "type": "boolean",
+          "description": "When true, the Write, Edit, and NotebookEdit tools refuse paths outside the working directories in every permission mode, including bypassPermissions, apart from some of Claude Code's own files. Does not limit shell commands, MCP tools, or the programs hooks run; use sandboxing for those. A true in any settings file applies; false is the same as unset. Requires Claude Code v2.1.314 or later. See https://code.claude.com/docs/en/settings-reference#permissions-blockwritesoutsideworkingdirectories"
         },
         "additionalDirectories": {
           "type": "array",
@@ -5202,15 +5230,49 @@
       "deprecated": true,
       "deprecationMessage": "managed settings only; ignored in user settings"
     },
+    "allowedAdminConsoleOrgUUIDs": {
+      "description": "List the Enterprise Admin Console organizations whose settings a machine accepts",
+      "type": [
+        "array",
+        "string"
+      ],
+      "deprecated": true,
+      "deprecationMessage": "managed settings only; ignored in user settings"
+    },
     "allowedProviders": {
       "description": "Limit which API providers a machine may use",
       "type": "array",
       "deprecated": true,
       "deprecationMessage": "managed settings only; ignored in user settings"
     },
+    "allowMobileSimulatorToolsOutsideSandbox": {
+      "description": "Let Claude use the desktop iOS Simulator pane where managed settings require the sandbox",
+      "type": [
+        "boolean",
+        "string"
+      ],
+      "deprecated": true,
+      "deprecationMessage": "managed settings only; ignored in user settings"
+    },
+    "allowNestedModelAccessUnderForceLogin": {
+      "description": "Allow `--nested-model-access` on a self-hosted runner host that restricts login",
+      "type": "boolean",
+      "deprecated": true,
+      "deprecationMessage": "managed settings only; ignored in user settings"
+    },
     "appendPlugins": {
       "description": "Run your organization's mods after every mod a user installs",
       "type": "array"
+    },
+    "attributionProject": {
+      "description": "Name the claude.ai Project your usage is reported under",
+      "type": "string"
+    },
+    "attributionProjectPolicy": {
+      "description": "Set your organization's default Project for usage reports",
+      "type": "object",
+      "deprecated": true,
+      "deprecationMessage": "managed settings only; ignored in user settings"
     },
     "autoCompactWindow": {
       "description": "Set how full the context gets before Claude Code compacts",
@@ -5265,6 +5327,10 @@
         "refuse"
       ]
     },
+    "customHeadersHelper": {
+      "description": "Generate rotating HTTP headers for a gateway with your own command",
+      "type": "string"
+    },
     "defaultToAgentsView": {
       "description": "Open agent view instead of a new conversation when you run `claude` with no arguments",
       "type": "boolean",
@@ -5274,6 +5340,12 @@
     "deniedModels": {
       "description": "Block specific models, even ones `availableModels` permits",
       "type": "array",
+      "deprecated": true,
+      "deprecationMessage": "managed settings only; ignored in user settings"
+    },
+    "desktopMcpServersListScope": {
+      "description": "Choose where the managed MCP lists apply to servers added in the desktop app",
+      "type": "string",
       "deprecated": true,
       "deprecationMessage": "managed settings only; ignored in user settings"
     },
@@ -5303,8 +5375,20 @@
       "deprecated": true,
       "deprecationMessage": "managed settings only; ignored in user settings"
     },
+    "disableDirectMcpSkills": {
+      "description": "Turn skills from MCP servers other than connectors on or off for your organization",
+      "type": "boolean",
+      "deprecated": true,
+      "deprecationMessage": "managed settings only; ignored in user settings"
+    },
     "disableRemotePreviewScripts": {
-      "description": "Turn off scripts in the Browser pane's HTML previews in the desktop app's SSH and WSL sessions",
+      "description": "Turn off scripts in HTML files that people open in the desktop app's SSH and WSL sessions",
+      "type": "boolean",
+      "deprecated": true,
+      "deprecationMessage": "managed settings only; ignored in user settings"
+    },
+    "disableWindowsBashCommandSplit": {
+      "description": "On Windows, stop Claude Code from splitting a long Bash command into multiple arguments",
       "type": "boolean",
       "deprecated": true,
       "deprecationMessage": "managed settings only; ignored in user settings"
@@ -5320,13 +5404,7 @@
       "deprecationMessage": "managed settings only; ignored in user settings"
     },
     "feedbackDrafts": {
-      "description": "Control whether Claude queues feedback drafts for you to review",
-      "type": "string",
-      "enum": [
-        "notify",
-        "quiet",
-        "off"
-      ]
+      "description": "Removed on December 7, 2026, together with Claude-drafted feedback"
     },
     "gatewayInternalNetworks": {
       "description": "Let `/login` reach a cloud gateway on public IPv4 space your organization uses internally",
@@ -5337,6 +5415,12 @@
     "idleCompaction": {
       "description": "Stop Claude Code from compacting a long conversation that you've stepped away from",
       "type": "boolean"
+    },
+    "inferenceIdpOidc": {
+      "description": "Have developers sign in to your LLM gateway with their company accounts",
+      "type": "object",
+      "deprecated": true,
+      "deprecationMessage": "managed settings only; ignored in user settings"
     },
     "isolatePeerMachines": {
       "description": "Ask you before Claude messages one of your sessions on another machine",
@@ -5397,6 +5481,10 @@
       "description": "Keep a saved effort level or auto-compact window per model, or cap one model's effort",
       "type": "object"
     },
+    "precomputeCompactionEnabled": {
+      "description": "Stop Claude Code from writing the compaction summary in the background before your context fills up",
+      "type": "boolean"
+    },
     "prependPlugins": {
       "description": "Run your organization's mods before every mod a user installs",
       "type": "array"
@@ -5415,6 +5503,12 @@
     },
     "prStatusFooterEnabled": {
       "description": "Turn off the prompt footer's PR review status badge and the pull request check behind it",
+      "type": "boolean",
+      "deprecated": true,
+      "deprecationMessage": "lives in ~/.claude.json; settings.json ignores it"
+    },
+    "showNotificationPreviews": {
+      "description": "Choose whether desktop notifications preview the conversation",
       "type": "boolean",
       "deprecated": true,
       "deprecationMessage": "lives in ~/.claude.json; settings.json ignores it"
@@ -5448,11 +5542,11 @@
       "type": "boolean"
     },
     "syncClaudeAiPlugins": {
-      "description": "Stop loading the plugins enabled on your claude.ai account and stop downloading new ones",
+      "description": "In terminal sessions, stop loading the plugins enabled on your claude.ai account and stop downloading new ones",
       "type": "boolean"
     },
     "syncClaudeAiSkills": {
-      "description": "Stop loading the skills enabled on your claude.ai account and stop downloading new ones",
+      "description": "In terminal sessions, stop downloading the skills enabled on your claude.ai account",
       "type": "boolean"
     },
     "taskOutputMaxChars": {
