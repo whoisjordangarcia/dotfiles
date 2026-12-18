@@ -6,6 +6,6 @@
 return {
 	left = { "workspaces" },
 	center = { "claude", "reviews" },
-	right = { "cpu", "memory", "temp", "volume", "wifi", "battery", "calendar" },
+	right = { "cpu", "memory", "disk", "temp", "volume", "wifi", "battery", "calendar" },
 	hidden = { "brightness", "front_app", "media" },
 }

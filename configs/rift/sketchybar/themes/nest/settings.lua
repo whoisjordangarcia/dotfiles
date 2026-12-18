@@ -5,8 +5,8 @@ return {
 	icons = "NerdFont",
 
 	font = {
-		text = "GohuFont 14 Nerd Font",
-		numbers = "GohuFont 14 Nerd Font",
+		text = "OpenMono Nerd",
+		numbers = "OpenMono Nerd",
 		style_map = {
 			["Regular"] = "Regular",
 			["Semibold"] = "Regular",
