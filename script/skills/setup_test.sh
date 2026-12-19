@@ -38,8 +38,8 @@ echo "✓ setup.sh runs to completion (portable find)"
 for farm in "${FARMS[@]}"; do
 	[ -f "$TEST_HOME/$farm/dotfiles/SKILL.md" ] || fail "$farm/dotfiles not linked in work mode"
 done
-[ -e "$TEST_HOME/.agents/skills/ida-vm" ] && fail "personal-only ida-vm synced in work mode"
-[ -L "$TEST_HOME/.claude/skills/ida-vm" ] && fail "personal-only ida-vm linked in work mode"
+[ -e "$TEST_HOME/.agents/skills/omarchy-ida-vm" ] && fail "personal-only omarchy-ida-vm synced in work mode"
+[ -L "$TEST_HOME/.claude/skills/omarchy-ida-vm" ] && fail "personal-only omarchy-ida-vm linked in work mode"
 echo "✓ work mode syncs local skills into every farm; personal-only skills skipped"
 
 mkdir -p "$TEST_HOME/.agents/skills/nest-example"
@@ -69,7 +69,7 @@ echo "✓ third-party agent-browser is removed on work, kept on personal"
 echo "✓ prune removes dangling links only; real dirs and external links survive"
 
 run_setup personal
-[ -f "$TEST_HOME/.claude/skills/ida-vm/SKILL.md" ] || fail "ida-vm missing in personal mode"
+[ -f "$TEST_HOME/.claude/skills/omarchy-ida-vm/SKILL.md" ] || fail "omarchy-ida-vm missing in personal mode"
 echo "✓ switching to personal syncs personal-only skills"
 
 # Omarchy ships a diagnose-crash too: the local copy wins, with no stray link inside it; other Omarchy skills link.

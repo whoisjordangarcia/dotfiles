@@ -19,4 +19,4 @@ output), Hyprland/Wayland, dotfiles in `~/dev/dotfiles` symlinked into `~/.confi
 - A `tools.*` call returns the payload itself: `return r`, never `r.result` (undefined → null).
 - Unsure of a tool's params: `return await search({ query: "binary_overview", namespace: "rea" })` — don't guess and
   don't grep node_modules or websearch for docs. `rea` needs `open_binary` first; `ida` needs `idb_open`
-  (Windows path inside the VM), see the `ida-vm` skill.
+  (Windows path inside the VM), see the `omarchy-ida-vm` skill.

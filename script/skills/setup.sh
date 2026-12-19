@@ -47,7 +47,7 @@ for src in "$LOCAL"/*/; do
 	dst="$GLOBAL/$name"
 	# Removing the copy leaves the farm links dangling; the prune below clears them.
 	case "$DOT_ENV:$name" in
-	work:ida-vm | work:diagnose-crash | work:meal-planning)
+	work:omarchy-ida-vm | work:omarchy-win11-vm | work:diagnose-crash | work:meal-planning)
 		rm -rf "$dst"
 		continue
 		;;

@@ -265,9 +265,6 @@ return {
 	["Spotify"] = ":spotify:",
 	["Spotlight"] = ":spotlight:",
 	["Sublime Text"] = ":sublime_text:",
-	-- Supacode (AI coding agent) has no font glyph; :claude:
-	-- reads as "AI agent workspace" and stays distinct from :terminal:/:iterm:.
-	["Supacode"] = ":claude:",
 	["superProductivity"] = ":superproductivity:",
 	["Tana"] = ":tana:",
 	["TeamSpeak 3"] = ":team_speak:",
