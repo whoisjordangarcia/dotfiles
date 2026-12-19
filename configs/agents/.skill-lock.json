@@ -1,142 +1,4 @@
 {
-  "version": 3,
-  "skills": {
-    "agent-browser": {
-      "source": "vercel-labs/agent-browser",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/vercel-labs/agent-browser.git",
-      "skillPath": "skills/agent-browser/SKILL.md",
-      "skillFolderHash": "29ba9c12789b1c54ab76ad40e2472e646d141b85",
-      "installedAt": "2026-01-28T20:38:13.659Z",
-      "updatedAt": "2026-11-06T23:32:07.363Z"
-    },
-    "find-skills": {
-      "source": "vercel-labs/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/vercel-labs/skills.git",
-      "skillPath": "skills/find-skills/SKILL.md",
-      "skillFolderHash": "76a98a285cb0434f3d39e1a873823556330e398b",
-      "installedAt": "2026-01-28T20:38:16.676Z",
-      "updatedAt": "2026-10-16T23:22:04.391Z"
-    },
-    "vercel-react-best-practices": {
-      "source": "vercel-labs/agent-skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
-      "skillPath": "skills/react-best-practices/SKILL.md",
-      "skillFolderHash": "343db72180d05814949fef7d46be96b5c6ee86b3",
-      "installedAt": "2026-02-11T14:24:43.851Z",
-      "updatedAt": "2026-10-16T23:22:09.579Z"
-    },
-    "web-design-guidelines": {
-      "source": "vercel-labs/agent-skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
-      "skillPath": "skills/web-design-guidelines/SKILL.md",
-      "skillFolderHash": "3116f3e62dbd02b44a598b1aa690d2a8938e8f89",
-      "installedAt": "2026-02-26T21:33:26.457Z",
-      "updatedAt": "2026-10-16T23:22:15.029Z"
-    },
-    "vercel-composition-patterns": {
-      "source": "vercel-labs/agent-skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
-      "skillPath": "skills/composition-patterns/SKILL.md",
-      "skillFolderHash": "bf90d0a4b83ea054653350f9c67f6de235d3a368",
-      "installedAt": "2026-02-26T21:33:53.358Z",
-      "updatedAt": "2026-10-16T23:22:12.708Z"
-    },
-    "mobile-ios-design": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/wshobson/agents.git",
-      "skillPath": "plugins/ui-design/skills/mobile-ios-design/SKILL.md",
-      "skillFolderHash": "e8dac5ffb25fc4cf972db39df0cd2fb8eb1c59e3",
-      "installedAt": "2026-03-03T00:09:49.906Z",
-      "updatedAt": "2026-10-16T23:22:17.258Z"
-    },
-    "nest-db-query": {
-      "source": "Nest-Genomics/ai-skills",
-      "sourceType": "git",
-      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
-      "skillPath": "skills/nest-db-query/SKILL.md",
-      "skillFolderHash": "",
-      "installedAt": "2026-03-13T13:39:59.141Z",
-      "updatedAt": "2026-03-13T13:39:59.141Z"
-    },
-    "nest-posthog": {
-      "source": "Nest-Genomics/ai-skills",
-      "sourceType": "git",
-      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
-      "skillPath": "skills/nest-posthog/SKILL.md",
-      "skillFolderHash": "",
-      "installedAt": "2026-03-13T13:39:59.142Z",
-      "updatedAt": "2026-03-13T13:39:59.142Z"
-    },
-    "nest-pr": {
-      "source": "Nest-Genomics/ai-skills",
-      "sourceType": "git",
-      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
-      "skillPath": "skills/nest-pr/SKILL.md",
-      "skillFolderHash": "",
-      "installedAt": "2026-03-13T13:39:59.142Z",
-      "updatedAt": "2026-03-13T13:39:59.142Z"
-    },
-    "nest-sentry": {
-      "source": "Nest-Genomics/ai-skills",
-      "sourceType": "git",
-      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
-      "skillPath": "skills/nest-sentry/SKILL.md",
-      "skillFolderHash": "",
-      "installedAt": "2026-03-13T13:39:59.142Z",
-      "updatedAt": "2026-03-13T13:39:59.142Z"
-    },
-    "nest-slite": {
-      "source": "Nest-Genomics/ai-skills",
-      "sourceType": "git",
-      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
-      "skillPath": "skills/nest-slite/SKILL.md",
-      "skillFolderHash": "",
-      "installedAt": "2026-03-13T13:39:59.143Z",
-      "updatedAt": "2026-03-13T13:39:59.143Z"
-    },
-    "gws-calendar": {
-      "source": "googleworkspace/cli",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/googleworkspace/cli.git",
-      "skillPath": "skills/gws-calendar/SKILL.md",
-      "skillFolderHash": "62a27859dbdf798c1f7288d04750e743283a6b4f",
-      "installedAt": "2026-04-09T00:16:44.586Z",
-      "updatedAt": "2026-10-16T23:22:19.038Z"
-    },
-    "gws-docs": {
-      "source": "googleworkspace/cli",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/googleworkspace/cli.git",
-      "skillPath": "skills/gws-docs/SKILL.md",
-      "skillFolderHash": "455f7468d4a2e3b0b352fbd7ad0937354427af82",
-      "installedAt": "2026-04-09T00:16:44.877Z",
-      "updatedAt": "2026-10-16T23:22:21.340Z"
-    },
-    "gws-sheets": {
-      "source": "googleworkspace/cli",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/googleworkspace/cli.git",
-      "skillPath": "skills/gws-sheets/SKILL.md",
-      "skillFolderHash": "50758ea65d12833e48361aa541c0acaff0d96f67",
-      "installedAt": "2026-04-09T00:16:45.171Z",
-      "updatedAt": "2026-10-16T23:22:23.420Z"
-    },
-    "stageshow": {
-      "source": "benjitaylor/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/benjitaylor/skills.git",
-      "skillPath": "stageshow/SKILL.md",
-      "skillFolderHash": "92857a8f6dbc0c3f5157c11a7afc4e55d488b8d6",
-      "installedAt": "2026-11-01T23:39:16.267Z",
-      "updatedAt": "2026-11-06T23:32:12.345Z"
-    }
-  },
   "dismissed": {
     "findSkillsPrompt": true
   },
@@ -154,5 +16,156 @@
     "opencode",
     "warp",
     "claude-code"
-  ]
+  ],
+  "skills": {
+    "agent-browser": {
+      "commit": "bc164e7293773c52daa7444d79984543099a5c2f",
+      "installedAt": "2026-01-28T20:38:13.659Z",
+      "skillFolderHash": "d75a393c9a371295c6d6be46c34938e76ef21184",
+      "skillPath": "skills/agent-browser/SKILL.md",
+      "source": "vercel-labs/agent-browser",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-browser.git",
+      "updatedAt": "2026-12-19T22:04:50.625Z"
+    },
+    "find-skills": {
+      "commit": "97dc068369c333513f644050f39315cb745d73d4",
+      "installedAt": "2026-01-28T20:38:16.676Z",
+      "skillFolderHash": "58cfe75d8ea41708ad2d4b8e8985e1c6358b3c68",
+      "skillPath": "skills/find-skills/SKILL.md",
+      "source": "vercel-labs/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/skills.git",
+      "updatedAt": "2026-12-19T22:04:50.627Z"
+    },
+    "gws-calendar": {
+      "commit": "a03c82b813732736e64d62910fd98f48b01a40c7",
+      "installedAt": "2026-04-09T00:16:44.586Z",
+      "skillFolderHash": "62a27859dbdf798c1f7288d04750e743283a6b4f",
+      "skillPath": "skills/gws-calendar/SKILL.md",
+      "source": "googleworkspace/cli",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/googleworkspace/cli.git",
+      "updatedAt": "2026-12-19T22:04:50.674Z"
+    },
+    "gws-docs": {
+      "commit": "a03c82b813732736e64d62910fd98f48b01a40c7",
+      "installedAt": "2026-04-09T00:16:44.877Z",
+      "skillFolderHash": "455f7468d4a2e3b0b352fbd7ad0937354427af82",
+      "skillPath": "skills/gws-docs/SKILL.md",
+      "source": "googleworkspace/cli",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/googleworkspace/cli.git",
+      "updatedAt": "2026-12-19T22:04:50.678Z"
+    },
+    "gws-sheets": {
+      "commit": "a03c82b813732736e64d62910fd98f48b01a40c7",
+      "installedAt": "2026-04-09T00:16:45.171Z",
+      "skillFolderHash": "50758ea65d12833e48361aa541c0acaff0d96f67",
+      "skillPath": "skills/gws-sheets/SKILL.md",
+      "source": "googleworkspace/cli",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/googleworkspace/cli.git",
+      "updatedAt": "2026-12-19T22:04:50.688Z"
+    },
+    "mobile-ios-design": {
+      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
+      "installedAt": "2026-03-03T00:09:49.906Z",
+      "skillFolderHash": "e8dac5ffb25fc4cf972db39df0cd2fb8eb1c59e3",
+      "skillPath": "plugins/ui-design/skills/mobile-ios-design/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/wshobson/agents.git",
+      "updatedAt": "2026-12-19T22:04:50.649Z"
+    },
+    "nest-db-query": {
+      "installedAt": "2026-03-13T13:39:59.141Z",
+      "skillFolderHash": "",
+      "skillPath": "skills/nest-db-query/SKILL.md",
+      "source": "Nest-Genomics/ai-skills",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
+      "updatedAt": "2026-03-13T13:39:59.141Z"
+    },
+    "nest-posthog": {
+      "commit": "baade24e54aa853212a49c275a96629e0c6b7e7a",
+      "installedAt": "2026-03-13T13:39:59.142Z",
+      "skillFolderHash": "fd2d03626122c71a07df4e4338905e0fb4fdc501329a494fc4609c0f7aeed8f2",
+      "skillPath": "skills/nest-posthog/SKILL.md",
+      "source": "Nest-Genomics/ai-skills",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
+      "updatedAt": "2026-12-19T22:04:50.653Z"
+    },
+    "nest-pr": {
+      "commit": "baade24e54aa853212a49c275a96629e0c6b7e7a",
+      "installedAt": "2026-03-13T13:39:59.142Z",
+      "skillFolderHash": "290ed8f2a862b77fdebd95ca99ca59fce3426d3206ed5aa03ae6e8b084e173cd",
+      "skillPath": "skills/nest-pr/SKILL.md",
+      "source": "Nest-Genomics/ai-skills",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
+      "updatedAt": "2026-12-19T22:04:50.656Z"
+    },
+    "nest-sentry": {
+      "installedAt": "2026-03-13T13:39:59.142Z",
+      "skillFolderHash": "",
+      "skillPath": "skills/nest-sentry/SKILL.md",
+      "source": "Nest-Genomics/ai-skills",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
+      "updatedAt": "2026-03-13T13:39:59.142Z"
+    },
+    "nest-slite": {
+      "commit": "baade24e54aa853212a49c275a96629e0c6b7e7a",
+      "installedAt": "2026-03-13T13:39:59.143Z",
+      "skillFolderHash": "8e5853ec988f4d639651b2c6cce793d5a43af77971994fba5ac54fe588b3dc67",
+      "skillPath": "skills/nest-slite/SKILL.md",
+      "source": "Nest-Genomics/ai-skills",
+      "sourceType": "git",
+      "sourceUrl": "git@github.com:Nest-Genomics/ai-skills.git",
+      "updatedAt": "2026-12-19T22:04:50.670Z"
+    },
+    "stageshow": {
+      "commit": "299140fafd08df55a9c234e610c3f64af3f45531",
+      "installedAt": "2026-11-01T23:39:16.267Z",
+      "skillFolderHash": "92857a8f6dbc0c3f5157c11a7afc4e55d488b8d6",
+      "skillPath": "stageshow/SKILL.md",
+      "source": "benjitaylor/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/benjitaylor/skills.git",
+      "updatedAt": "2026-12-19T22:04:50.756Z"
+    },
+    "vercel-composition-patterns": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-02-26T21:33:53.358Z",
+      "skillFolderHash": "e55d99229b270a9a9ae203937ae20fc0868db07f",
+      "skillPath": "skills/composition-patterns/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-19T22:04:50.642Z"
+    },
+    "vercel-react-best-practices": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-02-11T14:24:43.851Z",
+      "skillFolderHash": "a77b7afc12ff3069c9742c7e821e03657c1ebd39",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-19T22:04:50.636Z"
+    },
+    "web-design-guidelines": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-02-26T21:33:26.457Z",
+      "skillFolderHash": "8ff770c9b25b9fdb5a97503fc98d86b723813031",
+      "skillPath": "skills/web-design-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-19T22:04:50.639Z"
+    }
+  },
+  "version": 3
 }
