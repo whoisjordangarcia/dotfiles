@@ -1,0 +1,133 @@
+---
+name: sahgood-setup
+description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, tsgo) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "free to host".
+---
+
+# Sahgood setup
+
+The house way to build and ship a web app: **$0 hosting on Cloudflare's free plan, Rust/native tooling, the fewest
+dependencies that do the job, and security that fails closed.** This covers stack, tooling, analytics and security
+only. **Design is per project**: each app keeps its own look, fonts and components.
+
+Pick the project shape, then copy from its reference repo rather than reinventing:
+
+| Shape | Reference repo | Runtime |
+| --- | --- | --- |
+| Product app with accounts, files or payments | `~/dev/trythefit` (branch `feat/cloudflare` until merged) | Next.js on Workers via **vinext** (`cloudflare.config.ts`, `cf`) |
+| API or service with a small UI | `~/dev/tally` | **Hono** on Workers (`wrangler.jsonc`) + a Vite web app |
+| Marketing or company site | `~/dev/sahgoodgroup` | Next.js; prerendered pages, no accounts |
+| Shared lint/format config | `~/dev/oxlint-config-sahgood` (published to npm) | — |
+
+Every shape uses the Tooling, Analytics and Security sections below.
+
+## Stack
+
+| Layer | Choice | Not |
+| --- | --- | --- |
+| App | Next.js App Router, run on Workers by **vinext** (`cloudflare.config.ts`, `cf` CLI) | Vercel (Hobby bars commercial use), OpenNext unless vinext can't |
+| Data | **D1** (SQLite) + **Drizzle**; migrations in `drizzle/`, applied with `cf d1 migrations apply` | Supabase, Postgres, an ORM-less query layer |
+| Files | **R2**, private bucket, presigned URLs (`aws4fetch`), keys `uploads/<userId>/…` (7-day lifecycle) and `generated/<userId>/…` | public buckets, proxying files through the Worker |
+| Auth | **Better Auth** on D1: email+password (PBKDF2 via Web Crypto, ≤100k iterations), Google, verification + reset emails via **Resend** | Supabase Auth, JS scrypt (blows the 10 ms CPU budget) |
+| Payments | **Stripe** Checkout + webhook (`constructEventAsync`), idempotent per event id, prices on an allowlist | trusting client-sent price ids or metadata |
+| API shape | server components read D1; **server actions** for mutations; route handlers only for outside callers (webhooks, polling, upload URLs) | GraphQL, tRPC (more code, bigger Worker, more attack surface) |
+| Runtime/pkg | **Bun** pinned via `"packageManager": "bun@<x>"`; Node from `.nvmrc` (needs TS stripping, ≥22.19) for vite/`cf` | npm/yarn/pnpm |
+
+## Tooling (Rust/native first)
+
+| Job | Tool | Config |
+| --- | --- | --- |
+| Lint | **oxlint** + `oxlint-tsgolint` | `.oxlintrc.json` extends `./node_modules/oxlint-config-sahgood/oxlint/<base>.json`: `next.json` for Next.js apps and sites, `recommended-react.json` for a Hono API with a React/Vite UI (as Tally), `recommended.json` with no UI |
+| Format | **oxfmt** | `oxfmt.config.ts`: `import { oxfmt } from "oxlint-config-sahgood"; export default defineConfig({ ...oxfmt })` |
+| Types | **TypeScript 7** (native, Go) | `"typecheck": "tsc --noEmit"` (vinext: prefix `cf workers types && `). `@typescript/native-preview`/`tsgo` is the retired preview of the same thing; keep TS 5.x only if a tool needs it as a library |
+| CSS | Tailwind v4 via **`@tailwindcss/vite`** | no PostCSS |
+| Bundling | Vite 8 (Rolldown + Oxc) via vinext | — |
+| Dead code | **knip** with a `knip.json` (mark files started by scripts as entries) | run in `prepr` |
+| Tests | `bun test` (unit, D1 via a bun:sqlite shim), Playwright (e2e + billing suite on a local stack) | — |
+
+Never add ESLint, Prettier, husky or lefthook. The only config package is **`oxlint-config-sahgood`** (the owner's own;
+`npm view oxlint-config-sahgood`).
+
+**Supply chain** (`bunfig.toml`): `[install] minimumReleaseAge = 259200` (3 days) and
+`minimumReleaseAgeExcludes = ["oxlint-config-sahgood"]`. Keep `trustedDependencies` empty or minimal. Before adding a
+dependency, check whether a few lines of code would do; delete anything knip reports unused.
+
+**Gates:** `.githooks/pre-commit` (installed by `"prepare": "git config core.hooksPath .githooks || true"`) runs oxfmt
+`--check` and oxlint on **staged files only** (NUL-safe), then unit tests. `bun run prepr` runs everything (format,
+lint, knip, typecheck, build, Worker-size gate ≤3 MiB gzip, e2e, billing stack up/test/down) before a PR. **CI is one
+`check` job**: install (frozen lockfile), typecheck, unit, build, Worker size. Deploy runs on merge to `main` only.
+
+## Analytics: Tally
+
+Tally (`~/dev/tally`, served at `tally.sahgood.com`) is the house analytics, Umami-compatible and privacy-focused (no
+ad cookies). Every project gets the tracker in the root layout's `<head>`:
+
+```tsx
+<Script defer src="https://tally.sahgood.com/script.js" data-website-id="<this site's id from Tally>" strategy="afterInteractive" />
+```
+
+- Create the site in Tally first to get its website id (one id per site, never reused).
+- Custom events with `umami.track('event-name', { ...props })` (TryTheFit wraps this in `lib/analytics.ts`).
+- Signed-in users: `umami.identify(hmac(user.id))`, a server-computed keyed hash. Never send emails, names or raw ids.
+- The privacy policy names Tally as the analytics provider. If a CSP `script-src` is ever added, allow
+  `https://tally.sahgood.com`.
+
+## Security baseline (every project)
+
+- **Fail closed, opt into dev conveniences:** dev-only behaviour needs an explicit flag that the deploy preflight
+  refuses: `EMAIL_LOG_ONLY=true` (log emails instead of sending), `R2_LOCAL_FALLBACK=true` (same-origin signed file
+  URLs). Missing provider config throws; it never silently degrades.
+- **Every env var declared** in `cloudflare.config.ts` (`bindings.secret()` / `bindings.text(process.env.X || default)`);
+  undeclared vars never reach the Worker. Plain vars and `NEXT_PUBLIC_*` come from the **deploy shell** at deploy/build
+  time, so `scripts/deploy-preflight.sh` (first step of `bun run deploy`) refuses empty required vars, dev flags, and
+  non-https origins. Secrets go on the Worker; never in git, chat, or shell history (`read -rs`, a `chmod 600` file
+  outside the repo, shred after).
+- **Authorization from the session only:** every query scoped by the session user id; never trust ids from the body.
+- **Redirects:** every `next`/`redirect_to`/`callbackURL` through `toSafeInternalPath`, which rejects `//` and `/\`.
+- **Site lock** while pre-launch: `SITE_LOCK_PASSWORD` secret → password page, HMAC cookie, `noindex`; webhook and
+  OAuth callbacks exempt.
+- **Admin:** `ADMIN_EMAILS` (verified accounts only) + `ADMIN_ALLOWED_IPS` (checks `cf-connecting-ip`) in the app, and
+  a Cloudflare WAF custom rule blocking `/admin*` outside the owner's IP; non-admins get a plain 404.
+- **Headers** via `next.config.mjs headers()` (applies to prerendered pages too): HSTS, nosniff, `X-Frame-Options: DENY`,
+  `Referrer-Policy: strict-origin-when-cross-origin`, Permissions-Policy, CSP `frame-ancestors 'none'; base-uri 'self';
+  object-src 'none'; form-action 'self' https://checkout.stripe.com https://accounts.google.com`.
+- **Edge rate limit** (free plan: 1 rule): `/api/auth/*` and `/api/unlock`, 10 requests / 10 s per IP.
+- **Emails** link to website pages (`/verify-email?token=…`, `/reset-password?token=…`), not `/api/auth/…`.
+
+### Same baseline in a Hono service (Tally shape)
+
+The rules are identical; only where they live changes. Headers: `hono/secure-headers` middleware with the same values.
+Site lock and admin allowlist: Hono middleware reusing the pure helpers from TryTheFit's `lib/site-lock.ts` and
+`lib/admin/access.ts` (no Next.js imports in them). Redirect targets: the same `toSafeInternalPath`. Stripe webhook:
+a `POST` route that verifies with `constructEventAsync` against the `STRIPE_WEBHOOK_SECRET` secret, then records
+`event.id` in a `processed_stripe_events` table in the same D1 `batch()` as its effect (TryTheFit's `lib/credits.ts`
+pattern), so a Stripe retry is a no-op whatever the effect is. Env vars:
+declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the deploy preflight checks the same things.
+
+## New project, in order
+
+1. Copy, per shape:
+   - **Every shape**, from TryTheFit: `.oxlintrc.json` (then pick the base), `oxfmt.config.ts`, `bunfig.toml`,
+     `knip.json`, `.githooks/`, `scripts/{prepr,deploy-preflight,worker-size}.sh`, `.nvmrc`, `utils/safe-redirect.ts`,
+     the `"packageManager"`, `"prepare"` and script entries in `package.json`.
+   - **Product app**, also from TryTheFit: `cloudflare.config.ts`, `vite.config.ts`, `next.config.mjs`,
+     `lib/{db,auth,session,password,email,email-templates,storage,site-lock,security-headers}`, `scripts/test-stack.sh`.
+   - **API/service**, from Tally: `wrangler.jsonc`, `src/worker` layout, `web/` (Vite) and its build/deploy scripts;
+     then add the baseline as in the section above.
+   - **Marketing site**, from sahgoodgroup: its Next.js setup; host it on Workers via vinext like the product app.
+2. `bun install` (sets the hook), then `bun run db:generate && bun run db:migrate:local`.
+3. Owner steps (stop and ask): `cf auth login`, create D1/R2, R2 token + CORS + lifecycle, secrets, Google OAuth client,
+   Resend domain, Stripe products/webhook, `CLOUDFLARE_API_TOKEN` for CI. Follow TryTheFit's
+   `docs/superpowers/notes/cloudflare-owner-checklist.md`.
+4. Deploy behind the site lock on a test hostname; smoke-test sign-up email, Google sign-in, checkout, refund, the main
+   feature; then switch the real domain.
+
+## Gotchas
+
+- System Node without TS stripping can't load `cloudflare.config.ts` (`ERR_UNKNOWN_FILE_EXTENSION ".ts"`): use nvm's
+  Node from `.nvmrc`. Vite refuses to run under Bun.
+- `.dev.vars`, when present, is the **only** source of local secrets (shell and `.env.local` are ignored).
+- New Drizzle migrations must be applied to the **remote** D1 before deploying code that uses them.
+- Prerendered pages still invoke the Worker (`runWorkerFirst: '/*'`); exclude only static asset folders.
+- Workers' 10 ms CPU limit: measure PBKDF2 on a preview deploy; lower `PBKDF2_ITERATIONS` before real users exist.
+- Stripe Tax needs a head-office address even in test mode, or Checkout fails.
+- A `<img>` loaded without CORS poisons the cache for a later CORS `fetch` of the same URL: use `cache: 'no-store'`.
