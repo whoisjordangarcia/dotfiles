@@ -1,6 +1,6 @@
 ---
 name: sahgood-setup
-description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, tsgo) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "free to host".
+description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "free to host".
 ---
 
 # Sahgood setup
