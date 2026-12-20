@@ -99,7 +99,8 @@ lefthook or lint-staged.
 - Deploy only from `main`, after `check` passes; never deploy from a PR. The deploy job uses
   `environment: production`, its own `concurrency: { group: deploy, cancel-in-progress: false }`, fails loudly when
   `CLOUDFLARE_API_TOKEN` is missing, and applies remote D1 migrations before deploying (Tally's `deploy.yml`).
-- A `notify` job posts each run to Discord with the Actions-minutes used (`whoisjordangarcia/ci-notify@v1`, as Tally).
+- No per-workflow notify job: the `ci.sahgood.com` webhook Worker (a GitHub webhook on the repo) posts one live
+  Discord message per commit. Add the repo to it instead of adding `ci-notify` steps.
 
 ## Project `AGENTS.md`
 
@@ -110,12 +111,59 @@ anything readable from the source stays in the source. Sections, in order:
 2. **Commands**: `dev`, `build`, `typecheck`, `lint`, `format`, `test:unit`, `test:e2e`, `prepr`, `deploy`,
    `db:migrate:local`; which Node (`.nvmrc`) and Bun versions.
 3. **Before committing / before a PR**: the hook runs automatically; run `bun run prepr` before a PR. CI runs only the
-   `check` job.
+   `check` job. Any PR that changes what a user sees carries **before and after screenshots** (see Pull requests).
 4. **Config and secrets**: where each kind lives (Worker secrets, plain vars from the deploy shell, `NEXT_PUBLIC_*` at
    build), the fail-closed dev flags, and "never commit secrets".
 5. **Layout**: where routes, server logic (`lib/`), schema/migrations, tests and scripts live.
 6. **Traps**: the project's own gotchas (migrations before deploy, `.dev.vars` precedence, anything that bit before).
 7. **Owner-only actions**: deploys, DNS, Cloudflare/Stripe/Google account changes, secrets, merges: stop and ask.
+8. **Runbooks**: link `docs/runbooks/` and say which runbook covers deploy, migrations and rollback.
+
+## Pull requests: show it works
+
+Every repo ships `.github/pull_request_template.md`. A PR proves the change works, not just that it compiles:
+
+```markdown
+## What changed
+- 
+
+## Screenshots
+<!-- Required for any change a user can see. Same page, same viewport, before and after. Delete only if nothing visible changed. -->
+| Before | After |
+| --- | --- |
+| ![before](url) | ![after](url) |
+
+## Test plan
+- [ ] `bun run prepr` (format, lint, knip, typecheck, build, worker size, e2e)
+- [ ] Checked in the running app (local or preview): <what was clicked and seen>
+- [ ] Runbook steps followed, if this touches deploy, data or config: <runbook>
+```
+
+- **Screenshots come from the running app**, never a mockup: "before" from `main` (a temporary worktree at
+  `origin/main`, or production), "after" from the branch. Same route, viewport and theme; add a mobile pair (390 px wide)
+  when the layout can change. Capture with `agent-browser` (`open <url>`, `screenshot --full <file>`).
+- **Wait for animations** before capturing (staggered or typed-in content): wait for the last element, or capture with
+  `prefers-reduced-motion` set.
+- **Hosting the images:** GitHub has no API for PR attachments. Push them to an orphan `pr-assets` branch
+  (`pr-<number>/before.png`) and embed `https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/after.png?raw=true`.
+  Never commit screenshots to the feature branch.
+- Agents tick a test-plan box only for what they actually ran; anything left unchecked is named in the PR.
+
+## Runbooks
+
+Operational steps live in `docs/runbooks/<task>.md` (deploy, D1 migrations, rollback, secret rotation, site-lock
+removal, DNS switch), not in someone's head or chat history. Each runbook:
+
+1. **When to use it** and who may run it (owner-only steps marked; agents stop and ask there).
+2. **Preconditions**: the checks to run first (`bun run prepr` green, migrations applied to remote D1, required vars set).
+3. **Steps**, one command each, copy-pasteable.
+4. **Verify after every step that changes something**: the command or page that proves it worked and what "good" looks
+   like (status code, row count, `wrangler tail` line). For anything visible, capture a screenshot of the result and
+   compare it with the before shot.
+5. **Rollback**: how to undo each step, and the point after which undo is no longer possible.
+
+Run a runbook end to end on a preview or test hostname before trusting it for production, and update it in the same PR
+as any change to the steps it covers.
 
 ## Analytics: Tally
 
