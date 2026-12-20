@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# wt — git worktrees that live inside their repo, at <repo>/.worktrees/<slug>.
+#
+#   wt new <branch> [base]   create (or check out) <branch> in <repo>/.worktrees/<slug>; prints the path
+#   wt ls                    list worktrees with their state (merged / fresh / open / stale / dirty)
+#   wt reap [-n]             remove every worktree whose branch is merged and clean, delete its local
+#                            branch, prune missing ones; -n only shows what it would do
+#   wt rm <name>             remove one worktree (refuses uncommitted work); deletes the branch if merged
+#   wt path <name>           print a worktree's path:  cd "$(wt path oxc)"
+#
+# Scope: inside a repo (or one of its worktrees) it acts on that repo; anywhere else (e.g. ~/dev/sahgood-sites)
+# ls and reap cover every repo up to 3 levels below the current directory.
+#
+# "Merged" means one of:
+#   - GitHub says the branch's PR is MERGED and the PR's last commit is this worktree's HEAD (covers squash
+#     merges; a commit made after the merge keeps it), or
+#   - HEAD is already in the default branch AND the branch had an upstream that is now gone (merged, then
+#     deleted on GitHub). A branch with no commits of its own is "fresh" — even once pushed — and never reaped.
+# Uncommitted or untracked files always keep a worktree. Removal never uses --force.
+# Env: WT_NO_GH=1 skips the GitHub lookup; WT_STALE_DAYS (default 30) is the "stale" label threshold.
+set -euo pipefail
+
+STALE_DAYS="${WT_STALE_DAYS:-30}"
+DIR=".worktrees"
+
+die() { printf 'wt: %s\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*" >&2; }
+
+# main worktree root of the repo containing $1 (default .), or empty
+repo_root() {
+	local common
+	common=$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+	case "$common" in */.git) printf '%s\n' "${common%/.git}" ;; *) git -C "${1:-.}" rev-parse --show-toplevel ;; esac
+}
+
+# repos in scope, one per line
+scope() {
+	local r
+	r=$(repo_root .)
+	if [ -n "$r" ]; then printf '%s\n' "$r"; return; fi
+	find . -maxdepth 4 -name .git -type d -not -path '*/node_modules/*' -not -path "*/$DIR/*" 2>/dev/null |
+		sed 's#/\.git$##' | while read -r d; do (cd "$d" && pwd); done | sort
+}
+
+default_ref() { # $1 repo -> origin/main, main, ...
+	local ref
+	ref=$(git -C "$1" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) && { echo "$ref"; return; }
+	for ref in origin/main origin/master main master; do
+		git -C "$1" rev-parse --verify -q "$ref^{commit}" >/dev/null && { echo "$ref"; return; }
+	done
+	echo HEAD
+}
+
+ensure_exclude() { # $1 repo
+	git -C "$1" check-ignore -q "$DIR/x" 2>/dev/null && return
+	local ex
+	ex=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/info/exclude
+	mkdir -p "$(dirname "$ex")"
+	printf '\n# local worktrees (wt)\n/%s/\n' "$DIR" >>"$ex"
+}
+
+# worktrees of repo $1 except the main one: "path<TAB>branch-or-empty<TAB>locked(0/1)"
+worktrees() {
+	git -C "$1" worktree list --porcelain | awk -v main="$1" '
+		/^worktree /{ if (p != "" && p != main) print p "\t" b "\t" l; p=substr($0,10); b=""; l=0 }
+		/^branch /{ b=substr($0,8); sub(/^refs\/heads\//,"",b) }
+		/^locked/{ l=1 }
+		END{ if (p != "" && p != main) print p "\t" b "\t" l }'
+}
+
+# classify <repo> <path> <branch> -> "state<TAB>detail"
+classify() {
+	local repo=$1 p=$2 b=$3 def head dirty up pr
+	[ -d "$p" ] || { printf 'missing\tdirectory gone\n'; return; }
+	head=$(git -C "$p" rev-parse HEAD)
+	dirty=$(git -C "$p" status --porcelain | wc -l | tr -d ' ')
+	def=$(default_ref "$repo")
+	local merged="" why=""
+	if [ -n "$b" ] && [ -z "${WT_NO_GH:-}" ] && command -v gh >/dev/null 2>&1 &&
+		git -C "$repo" remote get-url origin 2>/dev/null | grep -q github.com; then
+		pr=$(cd "$repo" && gh pr list --head "$b" --state all --limit 1 \
+			--json number,state,headRefOid --jq '.[0] | "\(.number) \(.state) \(.headRefOid)"' 2>/dev/null || true)
+		if [ -n "$pr" ]; then
+			set -- $pr
+			case "$2" in
+			MERGED) if [ "$3" = "$head" ]; then merged=1; why="PR #$1 merged"; else why="PR #$1 merged, but has commits after it"; fi ;;
+			OPEN) why="PR #$1 open" ;;
+			CLOSED) why="PR #$1 closed unmerged" ;;
+			esac
+		fi
+	fi
+	if [ -z "$merged" ] && git -C "$p" merge-base --is-ancestor HEAD "$def" 2>/dev/null; then
+		up=$(git -C "$repo" config "branch.$b.merge" 2>/dev/null || true)
+		if [ -n "$b" ] && [ -n "$up" ] && ! git -C "$p" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
+			merged=1; why="in $def, upstream deleted"
+		elif [ -z "$why" ]; then
+			printf '%s\t%s\n' "$([ "$dirty" -gt 0 ] && echo dirty || echo fresh)" "no commits of its own$([ "$dirty" -gt 0 ] && echo ", $dirty uncommitted")"
+			return
+		fi
+	fi
+	if [ "$dirty" -gt 0 ]; then
+		printf 'dirty\t%s uncommitted%s\n' "$dirty" "${why:+; $why}"; return
+	fi
+	if [ -n "$merged" ]; then printf 'merged\t%s\n' "$why"; return; fi
+	local age unpushed
+	age=$(( ($(date +%s) - $(git -C "$p" log -1 --format=%ct)) / 86400 ))
+	unpushed=$(git -C "$p" rev-list --count HEAD --not --remotes 2>/dev/null || echo 0)
+	local extra="${why:-no PR}"
+	[ "$unpushed" -gt 0 ] && extra="$extra; $unpushed unpushed"
+	if [ "$age" -ge "$STALE_DAYS" ]; then printf 'stale\t%s; %sd old\n' "$extra" "$age"; else printf 'open\t%s\n' "$extra"; fi
+}
+
+cmd_new() {
+	[ $# -ge 1 ] || die "usage: wt new <branch> [base]"
+	local b=$1 base=${2:-} repo slug path
+	repo=$(repo_root .)
+	[ -n "$repo" ] || die "not in a git repo (cd into the repo the worktree is for)"
+	slug=${b//\//-}
+	path="$repo/$DIR/$slug"
+	[ -e "$path" ] && die "$path already exists"
+	git -C "$repo" remote get-url origin >/dev/null 2>&1 && git -C "$repo" fetch -q origin 2>/dev/null || true
+	mkdir -p "$repo/$DIR"
+	ensure_exclude "$repo"
+	if git -C "$repo" show-ref -q --verify "refs/heads/$b"; then
+		git -C "$repo" worktree add -q "$path" "$b"
+	elif git -C "$repo" show-ref -q --verify "refs/remotes/origin/$b"; then
+		git -C "$repo" worktree add -q --track -b "$b" "$path" "origin/$b"
+	else
+		git -C "$repo" worktree add -q --no-track -b "$b" "$path" "${base:-$(default_ref "$repo")}"
+	fi
+	say "wt: $b -> $path"
+	printf '%s\n' "$path"
+}
+
+cmd_ls() {
+	local repo p b l st
+	while read -r repo; do
+		local rows
+		rows=$(worktrees "$repo")
+		[ -n "$rows" ] || continue
+		printf '%s\n' "${repo/#$HOME/~}"
+		while IFS=$'\t' read -r p b l; do
+			st=$(classify "$repo" "$p" "$b")
+			[ "$l" = 1 ] && st="locked	${st#*	}"
+			printf '  %-8s %-28s %-30s %s\n' "${st%%	*}" "${p##*/}" "${b:-(detached)}" "${st#*	}"
+		done <<<"$rows"
+	done < <(scope)
+}
+
+remove_one() { # repo path branch dry
+	local repo=$1 p=$2 b=$3 dry=$4
+	if [ "$dry" = 1 ]; then say "  would remove ${p#$repo/}${b:+ and branch $b}"; return; fi
+	git -C "$repo" worktree remove "$p"
+	[ -n "$b" ] && git -C "$repo" branch -q -D "$b"
+	say "  removed ${p#$repo/}${b:+ and branch $b}"
+}
+
+cmd_reap() {
+	local dry=0 repo p b l st n=0 kept=0
+	[ "${1:-}" = "-n" ] && dry=1
+	while read -r repo; do
+		git -C "$repo" remote get-url origin >/dev/null 2>&1 && git -C "$repo" fetch -q --prune origin 2>/dev/null || true
+		local rows
+		rows=$(worktrees "$repo")
+		[ -n "$rows" ] || continue
+		say "${repo/#$HOME/~}"
+		while IFS=$'\t' read -r p b l; do
+			st=$(classify "$repo" "$p" "$b")
+			if [ "$l" = 1 ]; then say "  keep   ${p##*/}: locked"; kept=$((kept + 1))
+			elif [ "${st%%	*}" = missing ]; then
+				[ "$dry" = 1 ] && say "  would prune ${p##*/} (directory gone)" || { git -C "$repo" worktree prune; say "  pruned ${p##*/} (directory gone)"; }
+				n=$((n + 1))
+			elif [ "${st%%	*}" = merged ]; then remove_one "$repo" "$p" "$b" "$dry"; n=$((n + 1))
+			else say "  keep   ${p##*/}: ${st%%	*} (${st#*	})"; kept=$((kept + 1)); fi
+		done <<<"$rows"
+	done < <(scope)
+	say "wt reap: $([ "$dry" = 1 ] && echo "would reap" || echo reaped) $n, kept $kept"
+}
+
+find_wt() { # name|path -> "repo<TAB>path<TAB>branch"
+	local repo p b l
+	repo=$(repo_root .)
+	[ -n "$repo" ] || die "not in a git repo"
+	while IFS=$'\t' read -r p b l; do
+		if [ "$p" = "$1" ] || [ "${p##*/}" = "$1" ] || [ "$b" = "$1" ]; then printf '%s\t%s\t%s\n' "$repo" "$p" "$b"; return; fi
+	done < <(worktrees "$repo")
+	die "no worktree '$1' in ${repo/#$HOME/~}"
+}
+
+cmd_rm() {
+	[ $# -ge 1 ] || die "usage: wt rm <name>"
+	local repo p b st
+	IFS=$'\t' read -r repo p b < <(find_wt "$1")
+	st=$(classify "$repo" "$p" "$b")
+	git -C "$repo" worktree remove "$p" || die "kept $p (commit or stash its changes first)"
+	say "wt: removed $p"
+	if [ -n "$b" ] && [ "${st%%	*}" = merged ]; then git -C "$repo" branch -q -D "$b"; say "wt: deleted merged branch $b"
+	elif [ -n "$b" ]; then say "wt: kept branch $b (${st#*	})"; fi
+}
+
+cmd_path() {
+	[ $# -ge 1 ] || die "usage: wt path <name>"
+	local repo p b
+	IFS=$'\t' read -r repo p b < <(find_wt "$1")
+	printf '%s\n' "$p"
+}
+
+case "${1:-ls}" in
+new | add | create) shift; cmd_new "$@" ;;
+ls | list) shift || true; cmd_ls ;;
+reap | prune | clean) shift; cmd_reap "$@" ;;
+rm | remove) shift; cmd_rm "$@" ;;
+path) shift; cmd_path "$@" ;;
+-h | --help | help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
+*) die "unknown command '$1' (wt help)" ;;
+esac

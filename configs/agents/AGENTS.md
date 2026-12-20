@@ -19,7 +19,7 @@ Project rules belong in that project's `AGENTS.md` — not here.
 
 ## JS/TS lint + format
 
-- **All lint and format settings live in one package: `oxlint-config-sahgood`** (repo `~/dev/oxlint-config-sahgood`,
+- **All lint and format settings live in one package: `oxlint-config-sahgood`** (repo `~/dev/sahgood-sites/oxlint-config-sahgood`,
   GitHub `whoisjordangarcia/oxlint-config-sahgood`; formerly `eslint-config-jordangarcia`). Oxlint + Oxfmt, never
   ESLint/Prettier. To change a rule or formatting, change it in that package (bump `version`; merging to `master`
   auto-publishes), not in a project. A project's `.oxlintrc.json` holds only `extends`, `ignorePatterns` and
@@ -40,6 +40,22 @@ Project rules belong in that project's `AGENTS.md` — not here.
 - **GitHub Actions run only E2E** (plus the shared Discord notify and Actions-minutes alerts) to save free build
   minutes. Don't add lint/typecheck/unit/build jobs to CI; pin runners to `ubuntu-24.04`, not `ubuntu-latest`
   (`ubuntu-latest` moved to 26.04, which Playwright can't install browsers on).
+- **Private repos run CI on the self-hosted `sahgood-infra` runner** (Proxmox CT 129, firewalled to internet-only):
+  `runs-on: [self-hosted, proxmox]`, cache steps skipped with `if: runner.environment == 'github-hosted'`.
+  **Public repos never use it** — they stay on `ubuntu-24.04` (a fork PR would run a stranger's code on the home
+  network). Secrets go on the steps that need them, never job-wide.
+
+## Git worktrees
+
+- **Use `wt`** (`~/dev/dotfiles/bin/wt`, on PATH): `wt new <branch> [base]` from inside the repo puts the worktree
+  at `<repo>/.worktrees/<branch-slug>` (and adds `/.worktrees/` to `.git/info/exclude`) and prints its path;
+  `wt ls`, `wt reap [-n]`, `wt rm <name>`, `wt path <name>`. Run from a folder of repos (`~/dev`,
+  `~/dev/sahgood-sites`), `ls`/`reap` cover every repo below it. `wt help` has the merge rules.
+- **Never create a worktree next to the repo** (`~/dev/wt-*`), in a shared hidden dir, or in a harness folder like
+  `.claude/worktrees` — Claude Code and OpenCode both work these repos; don't use `claude --worktree`'s default path.
+- **Clean up after yourself**: when your PR merges, `wt reap` (removes only merged + clean worktrees and their local
+  branches; never `--force`). Move a worktree with `git worktree move`, never `mv`; after moving a repo,
+  `git worktree repair`. On work machines `wt` is Nest's tool (earlier on PATH), not this one.
 
 ## Web search
 
