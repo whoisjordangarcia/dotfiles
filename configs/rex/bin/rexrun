@@ -249,6 +249,10 @@ def snapshot(d):
     return out
 
 
+# How often `wait` re-reads the workers directory. Tests set REXRUN_POLL_SECS low to keep the suite fast.
+POLL_SECS = float(os.environ.get("REXRUN_POLL_SECS", "1"))
+
+
 def cmd_wait(args):
     args = list(args)
     timeout = float(take(args, "--timeout") or 540)
@@ -272,9 +276,10 @@ def cmd_wait(args):
                     first = ""
                 print(f"{d / n}: {first}")
             return 0
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             return 124
-        time.sleep(1)
+        time.sleep(min(POLL_SECS, remaining))
 
 
 def cmd_send(args):

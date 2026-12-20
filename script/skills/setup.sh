@@ -19,9 +19,12 @@
 # Third-party skills are fetched with script/skills/install.sh — never vendored in the dotfiles.
 set -euo pipefail
 
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# Builtins over forks throughout (no dirname/basename/find -exec test): each exec costs ~2 ms and the tests run this 9 times.
+_self=${BASH_SOURCE[0]}
+[[ $_self == */* ]] && SCRIPT_DIR=${_self%/*} || SCRIPT_DIR=.
 DOTFILES=$(cd -- "$SCRIPT_DIR/../.." && pwd)
-LOCAL="$DOTFILES/configs/skills"
+# DOT_SKILLS_SRC: tests point this at a small fixture instead of copying the whole tree.
+LOCAL="${DOT_SKILLS_SRC:-$DOTFILES/configs/skills}"
 OMARCHY=${DOT_OMARCHY_SKILLS:-/usr/share/omarchy/default/agents/skills}
 GLOBAL="$HOME/.agents/skills"
 FARMS=("$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.cursor/skills")
@@ -40,10 +43,12 @@ case "$(cd -- "$GLOBAL" && pwd -P)/" in
 esac
 
 # 1. local skills → managed copies in the global root (the CLI owns that directory, so copies, not symlinks)
-synced=0
+synced=0 total=0
 for src in "$LOCAL"/*/; do
 	[ -f "$src/SKILL.md" ] || continue # skips THIRD-PARTY.md and anything without a SKILL.md
-	name=$(basename "$src")
+	total=$((total + 1))
+	name=${src%/}
+	name=${name##*/}
 	dst="$GLOBAL/$name"
 	# Removing the copy leaves the farm links dangling; the prune below clears them.
 	case "$DOT_ENV:$name" in
@@ -63,7 +68,8 @@ done
 # (ln -sfn onto the local copy's real directory would not replace it: it drops a stray link inside it instead.)
 for src in "$OMARCHY"/*/; do
 	[ -f "$src/SKILL.md" ] || continue
-	name=$(basename "$src")
+	name=${src%/}
+	name=${name##*/}
 	if [ -d "$GLOBAL/$name" ] && [ ! -L "$GLOBAL/$name" ] && [ -f "$LOCAL/$name/SKILL.md" ]; then
 		continue
 	fi
@@ -78,24 +84,25 @@ fi
 
 # 3. every skill in the global root, linked into the other three farms — except nest-*: the global root holds those
 # for OpenCode only, and Claude Code gets them as plugins from the nest-genomics-skills marketplace
-linked=0
+linked=0 farms_made=0
 for skill in "$GLOBAL"/*/; do
 	[ -f "$skill/SKILL.md" ] || continue
-	name=$(basename "$skill")
+	name=${skill%/}
+	name=${name##*/}
 	case "$name" in
 	nest-*)
 		for farm in "${FARMS[@]}"; do [ -L "$farm/$name" ] && rm "$farm/$name"; done
 		continue
 		;;
 	esac
+	[ "$farms_made" = 1 ] || { mkdir -p "${FARMS[@]}"; farms_made=1; }
 	for farm in "${FARMS[@]}"; do
-		mkdir -p "$farm"
 		target="$farm/$name"
 		if [ -d "$target" ] && [ ! -L "$target" ]; then
 			rm -rf "$target" # a copy left by an earlier install; the global root is the source now
 		fi
-		rm -f "$target"
-		ln -s "$skill" "$target"
+		# already a link to this skill: leave it (no fork); else -n replaces a link to a directory instead of writing into it
+		[ -L "$target" ] && [ "$target" -ef "$skill" ] || ln -sfn "$skill" "$target"
 	done
 	linked=$((linked + 1))
 done
@@ -108,10 +115,18 @@ for farm in "${FARMS[@]}"; do
 	done
 done
 
-# -exec test, not -xtype: BSD find (macOS) has no -xtype
-# tr: BSD wc pads its count with spaces
-broken=$(for farm in "$GLOBAL" "${FARMS[@]}"; do find "$farm" -maxdepth 1 -type l ! -exec test -e {} \; -print; done | wc -l | tr -d ' ')
-printf 'local skills synced: %s (of %s)\n' "$synced" "$(find "$LOCAL" -maxdepth 2 -name SKILL.md | wc -l | tr -d ' ')"
+# Dangling links left anywhere (a glob + test builtins: find -exec test forked once per link, and BSD find has no -xtype)
+broken=0
+shopt -s nullglob dotglob
+for farm in "$GLOBAL" "${FARMS[@]}"; do
+	for entry in "$farm"/*; do
+		if [ -L "$entry" ] && [ ! -e "$entry" ]; then broken=$((broken + 1)); fi
+	done
+done
+shopt -u dotglob
+entries=("$GLOBAL"/*)
+shopt -u nullglob
+printf 'local skills synced: %s (of %s)\n' "$synced" "$total"
 printf 'skills in ~/.agents/skills: %s, linked into %s farms, %s broken links\n' "$linked" "${#FARMS[@]}" "$broken"
-ls "$GLOBAL" | tr '\n' ' '
+for entry in "${entries[@]}"; do printf '%s ' "${entry##*/}"; done
 echo

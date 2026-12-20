@@ -26,26 +26,38 @@ check() { # check <description> <condition-exit-code>
 
 # bare shell: no global identity, no user config
 export HOME="$TMP/home" GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+# speed: no background "maintenance run --auto"/gc child after every commit, merge, fetch and push
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 \
+	GIT_CONFIG_KEY_2=receive.autogc GIT_CONFIG_VALUE_2=false
+# no fetch from the local "origin" in wt new/reap (the test pushes and prunes itself); the final reap fetches
+export WT_NO_FETCH=1
 mkdir -p "$HOME" "$TMP/bin" "$TMP/gh"
-# fake gh: answers "pr list --head <b>" from $TMP/gh/<b with / as ->
+# fake gh: answers "pr list --head <b>" from $TMP/gh/<b with / as -> (sh + builtins only: it runs once per worktree)
 cat >"$TMP/bin/gh" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/sh
+b=
 while [ $# -gt 0 ]; do [ "$1" = --head ] && b=$2; shift; done
-f="$FAKE_GH_DIR/${b//\//-}"; [ -f "$f" ] && cat "$f"; exit 0
+set -f; IFS=/; set -- $b; unset IFS; set +f
+f=$1; [ $# -gt 0 ] && shift; for p; do f="$f-$p"; done
+f="$FAKE_GH_DIR/$f"
+[ -f "$f" ] && while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "$l"; done <"$f"
+exit 0
 EOF
 chmod +x "$TMP/bin/gh"
 export PATH="$TMP/bin:$PATH" FAKE_GH_DIR="$TMP/gh"
 unset WT_NO_GH
 
 wt() { bash "$SUT" "$@"; }
-commit() { echo "$2" >>"$1/f" && git -C "$1" add f && git -C "$1" commit -qm "$2"; }
+commit() { echo "$2" >>"$1/f" && git -C "$1" commit -qam "$2"; } # f is tracked from the first commit on
 
 ORIGIN="$TMP/github.com/r.git"
 git init -q --bare -b main "$ORIGIN"
+# git drops GIT_CONFIG_* for the receiving side of a local push, so the bare repo gets its own no-gc setting
+git -C "$ORIGIN" config receive.autogc false
 git clone -q "$ORIGIN" "$TMP/sites/r" 2>/dev/null
 R="$TMP/sites/r"
 git -C "$R" checkout -q -b main 2>/dev/null || true
-commit "$R" init && git -C "$R" push -q -u origin main 2>/dev/null
+echo init >"$R/f" && git -C "$R" add f && git -C "$R" commit -qm init && git -C "$R" push -q -u origin main 2>/dev/null
 git -C "$R" remote set-head origin main
 
 echo "wt"
@@ -65,15 +77,15 @@ check "path finds a worktree by name" "$([ "$(cd "$R" && wt path feat-three)" = 
 # --- states
 # merged the plain way: pushed, merged into main, branch deleted on origin
 commit "$P" one && git -C "$P" push -q -u origin feat/one 2>/dev/null
-git -C "$R" merge -q feat/one && git -C "$R" push -q origin main 2>/dev/null
-git -C "$R" push -q origin --delete feat/one 2>/dev/null
-git -C "$R" fetch -q --prune origin
+# one push updates main and deletes the branch; a push --delete also drops the local origin/feat/one, as a
+# fetch --prune would
+git -C "$R" merge -q feat/one && git -C "$R" push -q origin main :feat/one 2>/dev/null
 # feat/two: fresh (no commits) — must survive
 # feat/three: unmerged commit — must survive
 commit "$P3" three
 # dirty: merged-looking but has uncommitted work
 PD=$(cd "$R" && wt new dirty 2>/dev/null); commit "$PD" d && git -C "$PD" push -q -u origin dirty 2>/dev/null
-git -C "$R" merge -q --no-edit dirty && git -C "$R" push -q origin main 2>/dev/null && git -C "$R" push -q origin --delete dirty 2>/dev/null
+git -C "$R" merge -q --no-edit dirty && git -C "$R" push -q origin main :dirty 2>/dev/null
 echo wip >"$PD/wip"
 # squash-merged: gh says MERGED at this HEAD
 PS=$(cd "$R" && wt new squashed 2>/dev/null); commit "$PS" s
@@ -105,7 +117,7 @@ check "ls from a parent folder covers the repos below it" "$(grep -q feat-three 
 # --- reap
 (cd "$R" && wt reap -n >/dev/null 2>&1)
 check "reap -n removes nothing" "$([ -d "$P" ] && [ -d "$PS" ]; echo $?)"
-(cd "$TMP/sites" && wt reap >/dev/null 2>&1)
+(cd "$TMP/sites" && WT_NO_FETCH= wt reap >/dev/null 2>&1) # with its fetch --prune
 check "reap removes the merged worktree and its branch" "$([ ! -d "$P" ] && ! git -C "$R" show-ref -q --verify refs/heads/feat/one; echo $?)"
 check "reap removes the squash-merged worktree" "$([ ! -d "$PS" ]; echo $?)"
 check "reap prunes the missing worktree" "$(! git -C "$R" worktree list | grep -q /gone; echo $?)"

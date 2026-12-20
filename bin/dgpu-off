@@ -50,6 +50,8 @@ SW=${DGPU_OFF_SWITCH:-/sys/kernel/debug/vgaswitcheroo/switch}
 # ordering against a systemd target isn't enough — wait for the client instead.
 # ponytail: fixed 30x1s poll; make it a flag if a slower boot ever needs more.
 retries=${DGPU_OFF_RETRIES:-30}
+# Seconds between polls; dgpu_off_test.sh sets 0 so it never really sleeps.
+poll_secs=${DGPU_OFF_POLL_SECS:-1}
 
 for _ in $(seq "$retries"); do
 	# ':IGD:+:' — the `+` marks the ACTIVE client. Only ever act when the
@@ -65,7 +67,7 @@ for _ in $(seq "$retries"); do
 		echo "dgpu-off: discrete GPU powered off via gmux"
 		exit 0
 	fi
-	sleep 1
+	sleep "$poll_secs"
 done
 
 echo "dgpu-off: no active iGPU client in $SW after ${retries}s — nothing to do" >&2

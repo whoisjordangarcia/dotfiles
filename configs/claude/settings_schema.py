@@ -28,7 +28,6 @@ import json
 import os
 import re
 import sys
-import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +48,8 @@ IGNORED_SCOPES = {
 
 
 def fetch(url, name):
+    import urllib.request  # here, not at the top: ~25 ms of import that offline runs (--ref/--base) never use
+
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "claude-settings-schema" / name
     try:
         # The docs host returns 403 to urllib's default User-Agent.
