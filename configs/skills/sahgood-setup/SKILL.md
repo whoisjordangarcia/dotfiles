@@ -96,7 +96,10 @@ lefthook or lint-staged.
 - `timeout-minutes: 20` on every job; cache `~/.bun/install/cache` keyed on `bun.lock`; Bun from
   `bun-version-file: package.json`, Node from `node-version-file: .nvmrc`.
 - Trigger on `pull_request` to `main` and `push` to `main` only; no scheduled runs, no runs on every branch push.
-- Deploy only from `main`, after `check` passes; never deploy from a PR.
+- Deploy only from `main`, after `check` passes; never deploy from a PR. The deploy job uses
+  `environment: production`, its own `concurrency: { group: deploy, cancel-in-progress: false }`, fails loudly when
+  `CLOUDFLARE_API_TOKEN` is missing, and applies remote D1 migrations before deploying (Tally's `deploy.yml`).
+- A `notify` job posts each run to Discord with the Actions-minutes used (`whoisjordangarcia/ci-notify@v1`, as Tally).
 
 ## Project `AGENTS.md`
 
@@ -120,10 +123,12 @@ Tally (`~/dev/tally`, served at `tally.sahgood.com`) is the house analytics, Uma
 ad cookies). Every project gets the tracker in the root layout's `<head>`:
 
 ```tsx
-<Script defer src="https://tally.sahgood.com/script.js" data-website-id="<this site's id from Tally>" strategy="afterInteractive" />
+<Script src="https://tally.sahgood.com/script.js" data-website-id="<this site's id from Tally>"
+  data-domains="<prod hostname(s), comma-separated>" strategy="afterInteractive" />
 ```
 
-- Create the site in Tally first to get its website id (one id per site, never reused).
+- Create the site in Tally first to get its website id (one id per site, never reused). `data-domains` keeps local
+  and preview traffic out of the stats.
 - Custom events with `umami.track('event-name', { ...props })` (TryTheFit wraps this in `lib/analytics.ts`).
 - Signed-in users: `umami.identify(hmac(user.id))`, a server-computed keyed hash. Never send emails, names or raw ids.
 - The privacy policy names Tally as the analytics provider. If a CSP `script-src` is ever added, allow
@@ -141,8 +146,13 @@ ad cookies). Every project gets the tracker in the root layout's `<head>`:
   outside the repo, shred after).
 - **Authorization from the session only:** every query scoped by the session user id; never trust ids from the body.
 - **Redirects:** every `next`/`redirect_to`/`callbackURL` through `toSafeInternalPath`, which rejects `//` and `/\`.
-- **Site lock** while pre-launch: `SITE_LOCK_PASSWORD` secret → password page, HMAC cookie, `noindex`; webhook and
-  OAuth callbacks exempt.
+- **Site lock** while pre-launch: `SITE_LOCK_PASSWORD` secret → password page; cookie = HMAC keyed with a separate
+  secret (not a plain hash), constant-time compare, `noindex` header and `robots` disallow while locked, an edge rate
+  limit on the unlock endpoint, webhook and OAuth callbacks exempt. In production an unset password must fail
+  **closed** unless the lock is explicitly disabled.
+- **IP allowlists** (admin, MCP, internal endpoints) fail closed when unset in production and accept CIDR ranges
+  (Tally's `mcp/ip.ts`). Cookie-authenticated mutations check `Origin`/`Sec-Fetch-Site` (Tally's `auth/guard.ts`);
+  bearer-token auth never falls back to the cookie.
 - **Admin:** `ADMIN_EMAILS` (verified accounts only) + `ADMIN_ALLOWED_IPS` (checks `cf-connecting-ip`) in the app, and
   a Cloudflare WAF custom rule blocking `/admin*` outside the owner's IP; non-admins get a plain 404.
 - **Headers** via `next.config.mjs headers()` (applies to prerendered pages too): HSTS, nosniff, `X-Frame-Options: DENY`,
@@ -179,7 +189,20 @@ declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the de
 4. Deploy behind the site lock on a test hostname; smoke-test sign-up email, Google sign-in, checkout, refund, the main
    feature; then switch the real domain.
 
+## Next.js and marketing-site extras
+
+- Every Next repo sets `agentRules: false` in `next.config` so `next dev` never rewrites `AGENTS.md`.
+- Validate env vars at startup and fail fast (`@t3-oss/env-nextjs` or a small zod schema) where a project has many.
+- Marketing sites ship `app/robots.ts`, `sitemap.ts`, `manifest.ts` and JSON-LD, each with a test, and gate motion
+  on `prefers-reduced-motion`. A site with no server logic can be a static export on Workers static assets instead
+  of a full vinext Worker (cheaper, nothing to secure); move to vinext once it needs server code.
+- Contact forms: Turnstile plus an edge rate limit, and a server-side endpoint, never a secret in `NEXT_PUBLIC_*`.
+- `typecheck` runs `tsc` over every tsconfig project in the repo (root, `web/`, `tests/e2e`), not only the root.
+- Tests: `bun test` for logic; vitest + happy-dom is acceptable for React component tests.
+
 ## Gotchas
+
+- oxfmt needs a runtime that can load its `.ts` config: run it as `bun --bun oxfmt`.
 
 - System Node without TS stripping can't load `cloudflare.config.ts` (`ERR_UNKNOWN_FILE_EXTENSION ".ts"`): use nvm's
   Node from `.nvmrc`. Vite refuses to run under Bun.
