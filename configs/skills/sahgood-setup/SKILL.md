@@ -42,10 +42,12 @@ Every shape uses the Tooling, Analytics and Security sections below.
 | CSS | Tailwind v4 via **`@tailwindcss/vite`** | no PostCSS |
 | Bundling | Vite 8 (Rolldown + Oxc) via vinext | — |
 | Dead code | **knip** with a `knip.json` (mark files started by scripts as entries) | run in `prepr` |
-| Tests | `bun test` (unit, D1 via a bun:sqlite shim), Playwright (e2e + billing suite on a local stack) | — |
+| Tests | `bun test` (unit, D1 via a bun:sqlite shim) — or vitest 5 + `@cloudflare/vitest-plugin` for Worker code in workerd (as Tally); Playwright latest (e2e + billing suite on a local stack) | see "Fast Playwright in CI" below |
 
-Never add ESLint, Prettier, husky or lefthook. The only config package is **`oxlint-config-sahgood`** (the owner's own;
-`npm view oxlint-config-sahgood`).
+Never add ESLint, Prettier, husky or lefthook. The only config package is **`oxlint-config-sahgood`** (the owner's own),
+installed from npm as `^1.x` (`npm view oxlint-config-sahgood`) — never a GitHub commit pin. Keep every package on its
+latest release (`bun outdated` should list only real constraints, e.g. a peer that pins an exact version); resolve
+`vite` to the latest 8.x (add it as an explicit devDependency if a transitive copy lags).
 
 ## Dependencies: essentials only, copy the rest
 
@@ -82,25 +84,39 @@ Most checking happens on the developer's machine; GitHub Actions minutes are spe
 
 | Gate | When | Runs |
 | --- | --- | --- |
-| `.githooks/pre-commit` | every commit | oxfmt `--check` + oxlint on the **staged files only** (NUL-safe paths, so another session's unfinished files never block a commit), then `bun test` unit. Fails loudly if `bun` is missing. |
+| `.githooks/pre-commit` | every commit | oxfmt `--check` + oxlint on the **staged files only** (NUL-safe paths, so another session's unfinished files never block a commit), then **typecheck, unit tests and build** (owner's rule: local checks gate every commit, rebase and PR — CI no longer runs them). Fails loudly if `bun` is missing. |
 | `bun run prepr` | before opening a PR | everything: format check, lint, knip, typecheck, build, Worker-size gate (≤3 MiB gzip), e2e, and the integration stack up → test → down (trap-guarded) |
-| CI `check` job | PR + push to `main` | install `--frozen-lockfile`, typecheck, unit, build, Worker size. Nothing else. |
-| CI `deploy` job | push to `main` only | `needs: check`, then the deploy preflight and deploy with `CLOUDFLARE_API_TOKEN` (repo secret) and plain vars from repo variables |
+| CI `e2e` job | PR + push | **E2E only** (Playwright, plus the billing suite where there is one). No lint, typecheck, unit or build jobs. |
+| CI `deploy` job | push to `main` only | typecheck + unit as a last guard, apply remote D1 migrations, deploy with `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (repo secrets; a **custom API token** scoped to the one account + zone: the "Edit Cloudflare Workers" template plus D1 Edit) and plain vars from repo variables |
 
 Install the hook per worktree, never in the shared config (a plain `git config core.hooksPath` in one worktree rewires every worktree of the repo): `"prepare": "git config extensions.worktreeConfig true && git config --worktree core.hooksPath .githooks || true"` (runs on `bun install`). No husky,
 lefthook or lint-staged.
 
 **GitHub Actions usage** (minutes are the cost to watch):
-- One job, not a matrix: lint, format, e2e and integration suites run locally in the hook and `prepr`, not in CI.
+- One E2E job, not a matrix: lint, format, typecheck, unit and build run locally in the hook and `prepr`, not in CI.
+- Runners are pinned to `ubuntu-24.04`, never `ubuntu-latest` (it moved to 26.04, where Playwright can't install browsers).
 - `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }` so a new push cancels the old run.
 - `timeout-minutes: 20` on every job; cache `~/.bun/install/cache` keyed on `bun.lock`; Bun from
   `bun-version-file: package.json`, Node from `node-version-file: .nvmrc`.
 - Trigger on `pull_request` to `main` and `push` to `main` only; no scheduled runs, no runs on every branch push.
-- Deploy only from `main`, after `check` passes; never deploy from a PR. The deploy job uses
+- Deploy only from `main`; never deploy from a PR. The deploy job uses
   `environment: production`, its own `concurrency: { group: deploy, cancel-in-progress: false }`, fails loudly when
   `CLOUDFLARE_API_TOKEN` is missing, and applies remote D1 migrations before deploying (Tally's `deploy.yml`).
 - No per-workflow notify job: the `ci.sahgood.com` webhook Worker (a GitHub webhook on the repo) posts one live
-  Discord message per commit. Add the repo to it instead of adding `ci-notify` steps.
+  Discord message per commit. Add the repo to it instead of adding `ci-notify` steps: webhook URL
+  `https://ci.sahgood.com/github`, events `workflow_run`, JSON, secret from `~/.config/ci-notify/github-webhook-secret`
+  (exact `gh api` command in the ci-notify README). Zero Actions minutes; the daily minutes alert stays in ci-notify.
+
+**Fast Playwright in CI** (Tally 2m25s → 1m04s, trythefit 2m21s → 1m02s):
+- No browser download: `channel: "chrome"` when `process.env.CI` (Google Chrome ships on `ubuntu-24.04` runners),
+  and no `playwright install` step.
+- `fullyParallel: true`, `workers: CI ? "100%" : "50%"`. Specs that write shared data run last as their own project
+  (`dependencies: [...]`) or with `test.describe.configure({ mode: "serial" })`; animation-timing specs get a later
+  project so they run once the CPU is free.
+- CI-only: `retries: 1`, `grepInvert: /screenshots?:/` (review screenshots are local-only), the phone project at
+  `deviceScaleFactor: 1` (no GPU on runners, so WebGL/canvas renders in software), `expect: { timeout: 15_000 }`.
+- Build once with a cache (`.next/cache` keyed on `bun.lock` + a source hash), serve that production build
+  (`next start`) to Playwright in CI, and upload reports/traces only on failure.
 
 ## Project `AGENTS.md`
 
@@ -110,8 +126,8 @@ anything readable from the source stays in the source. Sections, in order:
 1. **What it is**: one line (product, runtime, which shape above).
 2. **Commands**: `dev`, `build`, `typecheck`, `lint`, `format`, `test:unit`, `test:e2e`, `prepr`, `deploy`,
    `db:migrate:local`; which Node (`.nvmrc`) and Bun versions.
-3. **Before committing / before a PR**: the hook runs automatically; run `bun run prepr` before a PR. CI runs only the
-   `check` job. Any PR that changes what a user sees carries **before and after screenshots** (see Pull requests).
+3. **Before committing / before a PR**: the hook runs automatically; run `bun run prepr` before a PR. CI runs only
+   E2E (and the deploy). Any PR that changes what a user sees carries **before and after screenshots** (see Pull requests).
 4. **Config and secrets**: where each kind lives (Worker secrets, plain vars from the deploy shell, `NEXT_PUBLIC_*` at
    build), the fail-closed dev flags, and "never commit secrets".
 5. **Layout**: where routes, server logic (`lib/`), schema/migrations, tests and scripts live.
@@ -181,6 +197,11 @@ ad cookies). Every project gets the tracker in the root layout's `<head>`:
 - Signed-in users: `umami.identify(hmac(user.id))`, a server-computed keyed hash. Never send emails, names or raw ids.
 - The privacy policy names Tally as the analytics provider. If a CSP `script-src` is ever added, allow
   `https://tally.sahgood.com`.
+- Env names: `NEXT_PUBLIC_TALLY_SCRIPT_URL` and `NEXT_PUBLIC_TALLY_WEBSITE_ID` (never `UMAMI_*`); add them in the
+  host (Vercel/Netlify/Workers) before shipping code that reads them.
+- Location comes free (country, region, city from Cloudflare; no IPs stored). Where to look: the **last 24 h–1 week
+  in Tally** (dashboard or the `tally` MCP); **anything longer in Grafana** on the Proxmox VM (nightly SQLite copy,
+  `grafana` MCP).
 
 ## Security baseline (every project)
 
