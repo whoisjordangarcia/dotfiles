@@ -92,6 +92,34 @@ Most checking happens on the developer's machine; GitHub Actions minutes are spe
 Install the hook per worktree, never in the shared config (a plain `git config core.hooksPath` in one worktree rewires every worktree of the repo): `"prepare": "git config extensions.worktreeConfig true && git config --worktree core.hooksPath .githooks || true"` (runs on `bun install`). No husky,
 lefthook or lint-staged.
 
+`.githooks/pre-commit` (chmod +x; the project needs `typecheck`, `test:unit` and `build` scripts):
+
+```sh
+#!/usr/bin/env sh
+# Local gate (CI runs only E2E): oxfmt + oxlint on the STAGED files, then typecheck, unit tests, build.
+# Staged-only lint means another session's unfinished files never block a commit.
+if ! command -v bun >/dev/null 2>&1; then
+  echo "pre-commit: bun is not installed or not on PATH (https://bun.sh)." >&2
+  exit 1
+fi
+set -e
+cd "$(git rev-parse --show-toplevel)"
+# Added/copied/modified/renamed files, NUL-separated (paths like app/(protected)/... survive).
+staged() { git diff --cached -z --name-only --diff-filter=ACMR -- "$@"; }
+has_staged() { ! git diff --cached --quiet --diff-filter=ACMR -- "$@"; }
+
+if has_staged; then
+  staged | xargs -0 bun --bun oxfmt --check --no-error-on-unmatched-pattern --
+fi
+set -- '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.mts' '*.cts'
+if has_staged "$@"; then
+  staged "$@" | xargs -0 bun x oxlint --no-error-on-unmatched-pattern --
+fi
+bun run typecheck
+bun run test:unit
+exec bun run build
+```
+
 **GitHub Actions usage** (minutes are the cost to watch):
 - One E2E job, not a matrix: lint, format, typecheck, unit and build run locally in the hook and `prepr`, not in CI.
 - Runners are pinned to `ubuntu-24.04`, never `ubuntu-latest` (it moved to 26.04, where Playwright can't install browsers).
