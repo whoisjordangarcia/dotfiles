@@ -13,8 +13,9 @@ if [ ! -f "$ts" ] && [ -L "${BASH_SOURCE[0]}" ]; then
 fi
 
 # bun starts in ~6ms against node's ~90ms. Node needs ≥ 22.18 to run .ts, and a session's PATH can lead
-# with an older nvm node (a project's .nvmrc), so Homebrew's comes before PATH's.
-for run in "$HOME/.bun/bin/bun" /opt/homebrew/bin/node "$(command -v node)"; do
+# with an older nvm node (a project's .nvmrc), so Homebrew's comes before PATH's. STATUSLINE_RUNTIME (the tests)
+# names a runtime to try first.
+for run in ${STATUSLINE_RUNTIME:+"$STATUSLINE_RUNTIME"} "$HOME/.bun/bin/bun" /opt/homebrew/bin/node "$(command -v node)"; do
   [ -x "$run" ] || continue
   if out=$("$run" "$ts" <<<"$input" 2>/dev/null); then
     printf '%s\n' "$out"

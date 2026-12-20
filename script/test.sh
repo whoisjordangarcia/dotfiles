@@ -3,6 +3,7 @@
 #
 #   script/test.sh            all suites
 #   script/test.sh brave      only paths containing "brave"
+#   script/test.sh --staged   only the suites that cover the staged files (the pre-commit hook)
 #
 # Suites run in parallel (one per CPU; DOT_TEST_JOBS overrides), each as its own
 # process from the repo root, and are reported in a stable order. Output is shown
@@ -22,6 +23,11 @@ cd "$ROOT"
 source script/common/log.sh
 
 filter="${1:-}"
+staged=""
+if [[ "$filter" == --staged ]]; then
+	staged=1
+	filter=""
+fi
 budget_ms=${DOT_TEST_BUDGET_MS:-1000}
 jobs=${DOT_TEST_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}
 results=$(mktemp -d)
@@ -60,6 +66,44 @@ suites=()
 while IFS= read -r t; do
 	[[ -z "$filter" || "$t" == *"$filter"* ]] && suites+=("$t")
 done < <(git ls-files '*_test.sh')
+
+# --staged: keep a suite when it changed, a changed file sits in its directory (or below), or the suite's
+# source names a changed file. Shared plumbing changes run everything. Over-selecting is the safe side:
+# CI runs every suite on the PR anyway.
+if [[ -n "$staged" ]]; then
+	changed=()
+	# The pre-commit hook passes the list it read from git's (possibly temporary) index.
+	if [[ -n "${DOT_TEST_CHANGED+set}" ]]; then
+		while IFS= read -r f; do [[ -n "$f" ]] && changed+=("$f"); done <<<"$DOT_TEST_CHANGED"
+	else
+		while IFS= read -r f; do changed+=("$f"); done < <(git diff --cached --name-only)
+	fi
+	all=""
+	for f in ${changed[@]+"${changed[@]}"}; do
+		case "$f" in
+		script/test.sh | script/common/* | bin/dot | .githooks/* | .github/*) all=1 ;;
+		esac
+	done
+	if [[ -z "$all" ]]; then
+		picked=()
+		for t in ${suites[@]+"${suites[@]}"}; do
+			dir=${t%/*}
+			for f in ${changed[@]+"${changed[@]}"}; do
+				base=${f##*/}
+				if [[ "$f" == "$t" || "$f" == "$dir"/* ]] || grep -qF -- "$base" "$t" 2>/dev/null; then
+					picked+=("$t")
+					break
+				fi
+			done
+		done
+		suites=(${picked[@]+"${picked[@]}"})
+		if [[ ${#suites[@]} -eq 0 ]]; then
+			success "no suite covers the staged changes (${#changed[@]} files); CI runs them all"
+			exit 0
+		fi
+		echo "  ${#suites[@]} of $(git ls-files '*_test.sh' | wc -l | tr -d ' ') suites cover the staged changes"
+	fi
+fi
 
 if [[ ${#suites[@]} -eq 0 ]]; then
 	fail "no suite matches '$filter'"

@@ -50,9 +50,16 @@ esc=$'\033'
 export STARSHIP_PR_LINK=1
 render() { pr_part main /r; }
 
-# The refresh is deliberately detached (its stdout is /dev/null and it is forked
-# inside a $(...) subshell), so `wait` can't see it — poll the stub's log.
+# The refresh is deliberately detached (its stdout is /dev/null), but when
+# pr_part runs in *this* shell (not inside a $(...) subshell) the refresh is our
+# own background job, so `wait` reaps it deterministically — no sleeping. The
+# poll below is only a backstop and returns on its first pass after a `wait`.
+render_to() { # render_to <file> [branch]: render in this shell, then reap the refresh
+  pr_part "${2:-main}" /r > "$1"
+  wait
+}
 settle() {
+  wait
   local i=0
   while [ "$i" -lt 100 ]; do
     [ -s "$GH_STUB_LOG" ] && return 0
@@ -96,13 +103,14 @@ check "no hook -> unlinked indicator, no sentinels, no URL" \
 : > "$GH_STUB_LOG"
 seed "$now" OPEN 1 https://x/pull/1
 render > /dev/null
-sleep 0.3
+wait # a forked refresh would be our job: wait reaps it before we read the log
 check "fresh cache does not run gh" "" "$(< "$GH_STUB_LOG")"
 
 # Stale cache refreshes, and still renders the stale value this pass.
 : > "$GH_STUB_LOG"
 seed "$((now - PR_TTL - 1))" OPEN 1 https://x/pull/1
-out=$(render)
+render_to "$tmp/out"
+out=$(< "$tmp/out")
 settle
 check "stale cache still renders the cached PR" \
   '⁅pr:https://x/pull/1:pr⁆'"${esc}[32m● #1${esc}[1;36m"'⁅pr-end⁆ ' "$out"
@@ -120,7 +128,7 @@ check "refresh writes gh result to cache" "OPEN 99" "$state $num"
 # A second render immediately after must not fan out another gh call.
 : > "$GH_STUB_LOG"
 render > /dev/null
-sleep 0.3
+wait
 check "refreshed cache is fresh again" "" "$(< "$GH_STUB_LOG")"
 
 # Corrupt stamp is treated as stale rather than blowing up arithmetic.
@@ -133,7 +141,8 @@ check "corrupt stamp is treated as stale" "ran" "$(< "$GH_STUB_LOG")"
 # Missing cache entry: nothing to show, but a refresh is queued.
 : > "$GH_STUB_LOG"
 rm -f "$(cache_file /r other)"
-check "unknown branch renders nothing" "" "$(pr_part other /r)"
+render_to "$tmp/out" other
+check "unknown branch renders nothing" "" "$(< "$tmp/out")"
 settle
 check "unknown branch queues a refresh" "ran" "$(< "$GH_STUB_LOG")"
 

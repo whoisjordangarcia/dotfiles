@@ -34,7 +34,7 @@ assert_within_cols() {
   fi
 }
 
-run_cols() { echo "$1" | env -u CLAUDE_EFFORT STATUSLINE_COLS="$2" bash "$STATUSLINE" 2>/dev/null; }
+run_cols() { (unset CLAUDE_EFFORT; export STATUSLINE_COLS="$2"; sl_exec "$1"); }
 
 t_worktree_false_positive_plain_repo() {
   # A plain (non-worktree) repo root must NOT be misflagged as a worktree.
@@ -148,8 +148,8 @@ t_ssh_host_indicator_removed() {
   printf "\n\033[0;35m━━━ SSH Host Indicator (removed) ━━━━━━━━━━━━\033[0m\n"
 
   # The ⇢ host segment was dropped; SSH_CONNECTION must not resurrect it.
-  out=$(echo "$INPUT_FULL" | env -u CLAUDE_EFFORT -u TMUX SSH_CONNECTION="10.0.0.9 51234 192.168.1.50 22" \
-    HOSTNAME=testbox bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(unset CLAUDE_EFFORT TMUX; export SSH_CONNECTION="10.0.0.9 51234 192.168.1.50 22" HOSTNAME=testbox
+    sl_exec "$INPUT_FULL" | strip_ansi)
   assert_not_contains "SSH session shows no host indicator" "$out" "⇢"
   assert_not_contains "SSH session shows no hostname" "$out" "testbox"
 }
@@ -161,7 +161,7 @@ t_one_line_mode() {
   # Wide terminal: everything joins onto a single line. /tmp has no git, so
   # INPUT_FULL is single-line already — use the rate-limit input, whose 5h/7d
   # indicators render on a later line.
-  out=$(echo "$INPUT_RATE_HIGH" | env -u CLAUDE_EFFORT STATUSLINE_ONE_LINE=1 STATUSLINE_COLS=300 bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(unset CLAUDE_EFFORT; export STATUSLINE_ONE_LINE=1 STATUSLINE_COLS=300; sl_exec "$INPUT_RATE_HIGH" | strip_ansi)
   line_count=$(echo "$out" | wc -l | tr -d ' ')
   if [ "$line_count" -eq 1 ]; then
     passed=$((passed + 1))
@@ -175,7 +175,7 @@ t_one_line_mode() {
   assert_contains "one-line output keeps later-line content" "$out" 'S ▰▰▰▰▰▰▰▰▰▱ 85%'
 
   # Narrow terminal: falls back to multi-line instead of overflowing
-  out=$(echo "$INPUT_RATE_HIGH" | env -u CLAUDE_EFFORT STATUSLINE_ONE_LINE=1 STATUSLINE_COLS=40 bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(unset CLAUDE_EFFORT; export STATUSLINE_ONE_LINE=1 STATUSLINE_COLS=40; sl_exec "$INPUT_RATE_HIGH" | strip_ansi)
   line_count=$(echo "$out" | wc -l | tr -d ' ')
   if [ "$line_count" -gt 1 ]; then
     passed=$((passed + 1))
@@ -187,7 +187,7 @@ t_one_line_mode() {
   fi
 
   # Unknown width (no override, no COLUMNS, no tty in test env): stays one-line
-  out=$(echo "$INPUT_FULL" | env -u CLAUDE_EFFORT -u COLUMNS -u STATUSLINE_COLS STATUSLINE_ONE_LINE=1 bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(unset CLAUDE_EFFORT COLUMNS STATUSLINE_COLS; export STATUSLINE_ONE_LINE=1; sl_exec "$INPUT_FULL" | strip_ansi)
   line_count=$(echo "$out" | wc -l | tr -d ' ')
   if [ "$line_count" -eq 1 ]; then
     passed=$((passed + 1))
@@ -199,7 +199,7 @@ t_one_line_mode() {
   fi
 
   # Mode off: multi-line output unchanged
-  out=$(echo "$INPUT_RATE_HIGH" | env -u CLAUDE_EFFORT -u STATUSLINE_ONE_LINE bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(unset CLAUDE_EFFORT STATUSLINE_ONE_LINE; sl_exec "$INPUT_RATE_HIGH" | strip_ansi)
   line_count=$(echo "$out" | wc -l | tr -d ' ')
   if [ "$line_count" -gt 1 ]; then
     passed=$((passed + 1))
@@ -238,6 +238,7 @@ t_node_apps_line_3() {
   # suppressed entirely — mobile terminals like Terminus render the raw
   # escape bytes as visible text, so plain entries must be emitted instead.
   # TERM is pinned too: the suite's own terminal (xterm-ghostty) would count.
+  # The suite's end-to-end run: statusline.sh itself, not the batch renderer.
   out_raw=$(echo "$INPUT_NODE" | env -u CLAUDE_EFFORT -u TMUX -u TERM_PROGRAM -u VTE_VERSION -u WT_SESSION -u KONSOLE_VERSION TERM=xterm-256color bash "$STATUSLINE" 2>/dev/null)
   assert_not_contains "unsupported terminal gets no OSC 8 sequences" "$out_raw" ']8;;'
   assert_contains "unsupported terminal still shows app:port text" "$(printf '%s' "$out_raw" | strip_ansi)" 'yoda:3603'
@@ -326,7 +327,7 @@ t_width_fit_no_wrap_anti_double_render_6() {
   node_w_key=$(printf '%s' "$NODE_W_CWD" | md5 -q 2>/dev/null || printf '%s' "$NODE_W_CWD" | md5sum | cut -d' ' -f1)
   printf 'client-api:3000 patient-navigator:3602 provider-portal:3601 yoda:3603' >"$STATUSLINE_TMPDIR/claude-statusline-node-cache/${node_w_key}_node"
   INPUT_NODE_W='{"model":{"display_name":"Claude Opus 4.6"},"cost":{"total_cost_usd":0.10,"total_duration_ms":30000},"session_id":"test-nodew","cwd":"'"$NODE_W_CWD"'","context_window":{"context_window_size":200000,"used_percentage":3}}'
-  out_raw=$(echo "$INPUT_NODE_W" | env -u CLAUDE_EFFORT -u TMUX TERM_PROGRAM=ghostty STATUSLINE_COLS=40 bash "$STATUSLINE" 2>/dev/null)
+  out_raw=$(unset CLAUDE_EFFORT TMUX; export TERM_PROGRAM=ghostty STATUSLINE_COLS=40; sl_exec "$INPUT_NODE_W")
   line3_raw=$(echo "$out_raw" | tail -1)
   assert_within_cols "line 3 node apps fit a 40-col pane" "$line3_raw" 40
   assert_contains "clamped line 3 closes the OSC 8 link" "$line3_raw" $']8;;\007'
@@ -345,20 +346,20 @@ t_token_rate() {
   assert_contains "tok/s sits on line 1" "$(echo "$out" | head -1)" "42 tok/s"
   assert_contains "tok/s is the last segment of line 1" "$(echo "$out" | head -1 | sed 's/ *$//')" "• 42 tok/s"
   assert_not_contains "tok/s has no row of its own" "$(echo "$out" | sed -n '2,$p')" "tok/s"
-  out=$(echo "$INPUT_SPEED" | env -u CLAUDE_EFFORT -u TMUX TERM_PROGRAM=ghostty STATUSLINE_ONE_LINE=1 bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(unset CLAUDE_EFFORT TMUX; export TERM_PROGRAM=ghostty STATUSLINE_ONE_LINE=1; sl_exec "$INPUT_SPEED" | strip_ansi)
   assert_contains "one-line mode prints one line" "$(echo "$out" | wc -l | tr -d ' ')" "1"
   assert_contains "one-line mode ends with tok/s" "$(echo "$out" | sed 's/ *$//; s/.*• //')" "42 tok/s"
 
   # A folded phone (Rex iOS, 48 cols): Claude Code indents the line 2 columns, and tok/s moves to its own
   # meter (only a wide pane shows it) rather than being clipped.
   INPUT_PHONE='{"model":{"display_name":"Claude Opus 5.5"},"cost":{"total_cost_usd":0.83,"total_duration_ms":30000},"session_id":"test-speed","cwd":"/tmp","context_window":{"context_window_size":200000,"used_percentage":8}}'
-  out=$(echo "$INPUT_PHONE" | env -u CLAUDE_EFFORT -u TMUX -u STATUSLINE_COLS TERM_PROGRAM=rex COLUMNS=48 CLAUDE_EFFORT=medium bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(unset CLAUDE_EFFORT TMUX STATUSLINE_COLS; export TERM_PROGRAM=rex COLUMNS=48 CLAUDE_EFFORT=medium; sl_exec "$INPUT_PHONE" | strip_ansi)
   while IFS= read -r l; do assert_within_cols "phone line fits 48 cols after the 2-col indent" "  $l" 48; done <<<"$out"
   assert_contains "phone: tok/s shown whole" "$out" "42 tok/s"
   assert_not_contains "no ⚡ on the rate" "$out" "⚡ 42"
   assert_not_contains "phone: nothing clipped on line 1" "$(echo "$out" | head -1)" "…"
   assert_not_contains "folded phone: no context meter" "$out" "▱"
-  out=$(echo "$INPUT_PHONE" | env -u CLAUDE_EFFORT -u TMUX -u STATUSLINE_COLS TERM_PROGRAM=rex COLUMNS=100 STATUSLINE_ONE_LINE=1 bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(unset CLAUDE_EFFORT TMUX STATUSLINE_COLS; export TERM_PROGRAM=rex COLUMNS=100 STATUSLINE_ONE_LINE=1; sl_exec "$INPUT_PHONE" | strip_ansi)
   assert_contains "unfolded phone: back to one line" "$(echo "$out" | wc -l | tr -d ' ')" "1"
   assert_contains "unfolded phone: context meter is back" "$(echo "$out" | grep -cE '[▰▱]{10}')" "1"
   rm -f "$STATUSLINE_TMPDIR/statusline-mod/test-speed.state"

@@ -30,12 +30,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      # The statusline renderer is TypeScript run directly by node, which needs >= 22.18.
+      # The statusline runs on bun (fast) and falls back to node, which needs >= 22.18 for TypeScript; the
+      # statusline suites keep one real node render so the fallback stays tested.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: oven-sh/setup-bun@v2
       - name: Run every suite
-        # Hosted runners are 2-5x slower than a dev machine (and run the statusline on node, not bun), so
+        # Hosted runners are 2-5x slower than a dev machine, so
         # the 1 s per-suite budget is enforced by the pre-commit hook locally; CI only catches gross stalls.
         env:
           DOT_TEST_BUDGET_MS: "10000"
