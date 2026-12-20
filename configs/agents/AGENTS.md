@@ -17,6 +17,18 @@ Project rules belong in that project's `AGENTS.md` — not here.
   browser/CDP, VMs, MCP Code Mode — are in `~/dev/dotfiles/configs/agents/machines/<DOT_SYSTEM>.md`; read it when a
   task touches one of those, not before. No file for the profile means nothing machine-specific is recorded.
 
+## Git worktrees
+
+- **Use `wt`** (`~/dev/dotfiles/bin/wt`, on PATH): `wt new <branch> [base]` from inside the repo puts the worktree
+  at `<repo>/.worktrees/<branch-slug>` (and adds `/.worktrees/` to `.git/info/exclude`) and prints its path;
+  `wt ls`, `wt reap [-n]`, `wt rm <name>`, `wt path <name>`. Run from a folder of repos (`~/dev`,
+  `~/dev/sahgood-sites`), `ls`/`reap` cover every repo below it. `wt help` has the merge rules.
+- **Never create a worktree next to the repo** (`~/dev/wt-*`), in a shared hidden dir, or in a harness folder like
+  `.claude/worktrees` — Claude Code and OpenCode both work these repos; don't use `claude --worktree`'s default path.
+- **Clean up after yourself**: when your PR merges, `wt reap` (removes only merged + clean worktrees and their local
+  branches; never `--force`). Move a worktree with `git worktree move`, never `mv`; after moving a repo,
+  `git worktree repair`. On work machines `wt` is Nest's tool (earlier on PATH), not this one.
+
 ## Web search
 
 - One `websearch` per question; each call returns ~8 results — read them all before deciding.
