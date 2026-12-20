@@ -85,7 +85,7 @@ Most checking happens on the developer's machine; GitHub Actions minutes are spe
 | Gate | When | Runs |
 | --- | --- | --- |
 | `.githooks/pre-commit` | every commit | oxfmt `--check` + oxlint on the **staged files only** (NUL-safe paths, so another session's unfinished files never block a commit), then **typecheck, unit tests and build** (owner's rule: local checks gate every commit, rebase and PR — CI no longer runs them). Fails loudly if `bun` is missing. |
-| `bun run prepr` | before opening a PR | everything: format check, lint, knip, typecheck, build, Worker-size gate (≤3 MiB gzip), e2e, and the integration stack up → test → down (trap-guarded) |
+| `bun run prepr` | before opening a PR | `bash scripts/prepr.sh`, the **same file in every repo**: `bun install --frozen-lockfile`, then each of `format:check`, `lint`, `knip`, `typecheck`, `test:unit`, `build`, `test:e2e` the repo defines (missing ones are skipped, so never add a no-op). Repo-specific gates (Worker-size ≤3 MiB gzip, integration stack up → test → down) go inside those scripts, e.g. `build` or `test:e2e`. `test:unit` must not watch |
 | CI `e2e` job | PR + push | **E2E only** (Playwright, plus the billing suite where there is one). No lint, typecheck, unit or build jobs. |
 | CI `deploy` job | push to `main` only | typecheck + unit as a last guard, apply remote D1 migrations, deploy with `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (repo secrets; a **custom API token** scoped to the one account + zone: the "Edit Cloudflare Workers" template plus D1 Edit) and plain vars from repo variables |
 

@@ -77,6 +77,24 @@ if [ "$DOT_ENV" = "personal" ]; then
 	else
 		debug "Tavily MCP already registered"
 	fi
+	# Tally (self-hosted analytics). Literal ${TALLY_MCP_TOKEN}: expanded by Claude Code at launch from the
+	# env .zshrc.personal exports (read from ~/.config/tally/mcp-token), so the token never lands in ~/.claude.json.
+	if ! claude mcp get tally &>/dev/null; then
+		claude mcp add-json --scope user tally \
+			'{"type":"http","url":"https://tally.sahgood.com/mcp","headers":{"Authorization":"Bearer ${TALLY_MCP_TOKEN}"}}'
+		success "Registered Tally MCP"
+	else
+		debug "Tally MCP already registered"
+	fi
+	# Grafana (Proxmox VM) — long-range Tally queries against the nightly SQLite copy. Official mcp/grafana image over
+	# stdio; ${GRAFANA_MCP_TOKEN} comes from .zshrc.personal (read from ~/.config/tally/grafana-mcp-token).
+	if command -v docker &>/dev/null && ! claude mcp get grafana &>/dev/null; then
+		claude mcp add-json --scope user grafana \
+			'{"command":"docker","args":["run","--rm","-i","--network","host","-e","GRAFANA_URL","-e","GRAFANA_SERVICE_ACCOUNT_TOKEN","mcp/grafana","-t","stdio","--enabled-tools","search,datasource,dashboard,folder,api"],"env":{"GRAFANA_URL":"http://127.0.0.1:3300","GRAFANA_SERVICE_ACCOUNT_TOKEN":"${GRAFANA_MCP_TOKEN}"}}'
+		success "Registered Grafana MCP"
+	else
+		debug "Grafana MCP already registered (or no docker)"
+	fi
 	# browse (OpenCode's browser MCP): drives the user's real browser through an extension. The CLI is
 	# an npm package; the extension itself is added by hand from the Chrome Web Store, then paired with
 	# `browse install`. Registered here directly (not via `browse install -a claude-code`) so setup

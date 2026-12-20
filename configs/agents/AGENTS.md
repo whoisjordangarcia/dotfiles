@@ -40,6 +40,10 @@ Project rules belong in that project's `AGENTS.md` — not here.
 - **GitHub Actions run only E2E** (plus the shared Discord notify and Actions-minutes alerts) to save free build
   minutes. Don't add lint/typecheck/unit/build jobs to CI; pin runners to `ubuntu-24.04`, not `ubuntu-latest`
   (`ubuntu-latest` moved to 26.04, which Playwright can't install browsers on).
+- **Private repos run CI on the self-hosted `sahgood-infra` runner** (Proxmox CT 129, firewalled to internet-only):
+  `runs-on: [self-hosted, proxmox]`, cache steps skipped with `if: runner.environment == 'github-hosted'`.
+  **Public repos never use it** — they stay on `ubuntu-24.04` (a fork PR would run a stranger's code on the home
+  network). Secrets go on the steps that need them, never job-wide.
 
 ## Git worktrees
 

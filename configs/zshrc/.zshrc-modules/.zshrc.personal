@@ -1,0 +1,6 @@
+
+# Tally analytics MCP (tally.sahgood.com/mcp). The token lives outside the repo, chmod 600, on machines
+# that should reach Tally; the MCP configs reference ${TALLY_MCP_TOKEN} / {env:TALLY_MCP_TOKEN}.
+[[ -r ~/.config/tally/mcp-token ]] && export TALLY_MCP_TOKEN="$(<~/.config/tally/mcp-token)"
+# Grafana on the Proxmox VM (Tally's long-range history). Service-account token, chmod 600, outside the repo.
+[[ -r ~/.config/tally/grafana-mcp-token ]] && export GRAFANA_MCP_TOKEN="$(<~/.config/tally/grafana-mcp-token)"
