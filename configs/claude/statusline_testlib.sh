@@ -123,7 +123,7 @@ sl_batch_start() {
   [ "${STATUSLINE_TEST_BATCH:-1}" = 1 ] || return 0
   [ "$STATUSLINE" = "$SCRIPT_DIR/plugins/statusline-mod/cli/statusline.sh" ] || return 0
   # The runtime statusline.sh would pick first.
-  for r in "$HOME/.bun/bin/bun" /opt/homebrew/bin/node "$(command -v node || true)"; do
+  for r in "$HOME/.bun/bin/bun" "$(command -v bun || true)" /opt/homebrew/bin/node "$(command -v node || true)"; do
     if [ -x "$r" ]; then run=$r; break; fi
   done
   [ -n "$run" ] || return 0

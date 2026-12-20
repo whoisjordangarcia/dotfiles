@@ -12,10 +12,11 @@ if [ ! -f "$ts" ] && [ -L "${BASH_SOURCE[0]}" ]; then
   ts="${link%/*}/statusline.ts"
 fi
 
-# bun starts in ~6ms against node's ~90ms. Node needs ≥ 22.18 to run .ts, and a session's PATH can lead
-# with an older nvm node (a project's .nvmrc), so Homebrew's comes before PATH's. STATUSLINE_RUNTIME (the tests)
-# names a runtime to try first.
-for run in ${STATUSLINE_RUNTIME:+"$STATUSLINE_RUNTIME"} "$HOME/.bun/bin/bun" /opt/homebrew/bin/node "$(command -v node)"; do
+# bun starts in ~6ms against node's ~90ms, so any bun wins: the installer's ~/.bun/bin, then one on PATH
+# (Homebrew, CI's setup-bun). Node needs ≥ 22.18 to run .ts, and a session's PATH can lead with an older
+# nvm node (a project's .nvmrc), so Homebrew's comes before PATH's. STATUSLINE_RUNTIME (the tests) names a
+# runtime to try first.
+for run in ${STATUSLINE_RUNTIME:+"$STATUSLINE_RUNTIME"} "$HOME/.bun/bin/bun" "$(command -v bun)" /opt/homebrew/bin/node "$(command -v node)"; do
   [ -x "$run" ] || continue
   if out=$("$run" "$ts" <<<"$input" 2>/dev/null); then
     printf '%s\n' "$out"
