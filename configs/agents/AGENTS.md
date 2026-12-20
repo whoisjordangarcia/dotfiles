@@ -17,6 +17,30 @@ Project rules belong in that project's `AGENTS.md` — not here.
   browser/CDP, VMs, MCP Code Mode — are in `~/dev/dotfiles/configs/agents/machines/<DOT_SYSTEM>.md`; read it when a
   task touches one of those, not before. No file for the profile means nothing machine-specific is recorded.
 
+## JS/TS lint + format
+
+- **All lint and format settings live in one package: `oxlint-config-sahgood`** (repo `~/dev/sahgood-sites/oxlint-config-sahgood`,
+  GitHub `whoisjordangarcia/oxlint-config-sahgood`; formerly `eslint-config-jordangarcia`). Oxlint + Oxfmt, never
+  ESLint/Prettier. To change a rule or formatting, change it in that package (bump `version`; merging to `master`
+  auto-publishes), not in a project. A project's `.oxlintrc.json` holds only `extends`, `ignorePatterns` and
+  project-only rules/`jsPlugins`.
+- **New or unlinted JS/TS project:** extend `oxlint/next.json` (Next.js), `oxlint/recommended-react.json` (other
+  React) or `oxlint/recommended.json` from `node_modules/oxlint-config-sahgood/`; spread its `oxfmt` export in
+  `oxfmt.config.ts`. Its README covers the scripts and traps (like tsconfig `baseUrl`); the hook is the `.githooks` one below.
+- **Rules are error or off** — fix findings properly; a disable comment needs a reason
+  (`// oxlint-disable-next-line no-console -- CLI output`).
+- **Lint/format run in a pre-commit hook, not CI.** Never `--no-verify`.
+- **Local checks gate every commit, rebase and PR** (any project, not just JS/TS): before committing, rebasing or
+  creating a PR, run the project's `format:check`, `lint`, `typecheck`, **unit tests** and **build**, and fix what
+  fails — CI no longer runs them. The project's **pre-commit hook runs all of them, build included**: a plain
+  `.githooks/pre-commit` (no husky, lefthook or lint-staged) that runs oxfmt `--check` + oxlint on the staged files,
+  then typecheck, unit tests and build; installed per worktree by `"prepare": "git config extensions.worktreeConfig
+  true && git config --worktree core.hooksPath .githooks || true"`. The `sahgood-setup` skill has the script; set it
+  up that way in any project that lacks it.
+- **GitHub Actions run only E2E** (plus the shared Discord notify and Actions-minutes alerts) to save free build
+  minutes. Don't add lint/typecheck/unit/build jobs to CI; pin runners to `ubuntu-24.04`, not `ubuntu-latest`
+  (`ubuntu-latest` moved to 26.04, which Playwright can't install browsers on).
+
 ## Git worktrees
 
 - **Use `wt`** (`~/dev/dotfiles/bin/wt`, on PATH): `wt new <branch> [base]` from inside the repo puts the worktree

@@ -13,6 +13,9 @@ pager:
 # Aliases allow you to create nicknames for gh commands
 aliases:
     co: pr checkout
+    # Merge only when green: waits for every check (Vercel/Netlify previews, E2E), stops on the first failure.
+    # Free on private repos (no Pro rulesets needed) and costs no Actions minutes. `gh mg 55 [-R owner/repo]`
+    mg: '!f() { gh pr checks "$@" --watch --fail-fast && gh pr merge "$@" --squash --delete-branch; }; f "$@"'
 # The path to a unix socket through which to send HTTP connections. If blank, HTTP traffic will be handled by net/http.DefaultTransport.
 http_unix_socket:
 # What web browser gh should use when opening URLs. If blank, will refer to environment.

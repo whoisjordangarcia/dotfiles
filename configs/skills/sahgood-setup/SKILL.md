@@ -1,0 +1,314 @@
+---
+name: sahgood-setup
+description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "pre-commit hook", "GitHub Actions minutes", "CI setup", "what goes in AGENTS.md", "free to host".
+---
+
+# Sahgood setup
+
+The house way to build and ship a web app: **$0 hosting on Cloudflare's free plan, Rust/native tooling, the fewest
+dependencies that do the job, and security that fails closed.** This covers stack, tooling, analytics and security
+only. **Design is per project**: each app keeps its own look, fonts and components.
+
+Pick the project shape, then copy from its reference repo rather than reinventing:
+
+| Shape | Reference repo | Runtime |
+| --- | --- | --- |
+| Product app with accounts, files or payments | `~/dev/sahgood-sites/trythefit` (branch `feat/cloudflare` until merged) | Next.js on Workers via **vinext** (`cloudflare.config.ts`, `cf`) |
+| API or service with a small UI | `~/dev/sahgood-sites/tally` | **Hono** on Workers (`wrangler.jsonc`) + a Vite web app |
+| Marketing or company site | `~/dev/sahgood-sites/sahgoodgroup` | Next.js; prerendered pages, no accounts |
+| Shared lint/format config | `~/dev/sahgood-sites/oxlint-config-sahgood` (published to npm) | — |
+
+Every shape uses the Tooling, Analytics and Security sections below.
+
+## Stack
+
+| Layer | Choice | Not |
+| --- | --- | --- |
+| App | Next.js App Router, run on Workers by **vinext** (`cloudflare.config.ts`, `cf` CLI) | Vercel (Hobby bars commercial use), OpenNext unless vinext can't |
+| Data | **D1** (SQLite) + **Drizzle**; migrations in `drizzle/`, applied with `cf d1 migrations apply` | Supabase, Postgres, an ORM-less query layer |
+| Files | **R2**, private bucket, presigned URLs (`aws4fetch`), keys `uploads/<userId>/…` (7-day lifecycle) and `generated/<userId>/…` | public buckets, proxying files through the Worker |
+| Auth | **Better Auth** on D1: email+password (PBKDF2 via Web Crypto, ≤100k iterations), Google, verification + reset emails via **Resend** | Supabase Auth, JS scrypt (blows the 10 ms CPU budget) |
+| Payments | **Stripe** Checkout + webhook (`constructEventAsync`), idempotent per event id, prices on an allowlist | trusting client-sent price ids or metadata |
+| API shape | server components read D1; **server actions** for mutations; route handlers only for outside callers (webhooks, polling, upload URLs) | GraphQL, tRPC (more code, bigger Worker, more attack surface) |
+| Runtime/pkg | **Bun** pinned via `"packageManager": "bun@<x>"`; Node from `.nvmrc` (needs TS stripping, ≥22.19) for vite/`cf` | npm/yarn/pnpm |
+
+## Tooling (Rust/native first)
+
+| Job | Tool | Config |
+| --- | --- | --- |
+| Lint | **oxlint** + `oxlint-tsgolint` | `.oxlintrc.json` extends `./node_modules/oxlint-config-sahgood/oxlint/<base>.json`: `next.json` for Next.js apps and sites, `recommended-react.json` for a Hono API with a React/Vite UI (as Tally), `recommended.json` with no UI |
+| Format | **oxfmt** | `oxfmt.config.ts`: `import { oxfmt } from "oxlint-config-sahgood"; export default defineConfig({ ...oxfmt })` |
+| Types | **TypeScript 7** (native, Go) | `"typecheck": "tsc --noEmit"` (vinext: prefix `cf workers types && `). `@typescript/native-preview`/`tsgo` is the retired preview of the same thing; keep TS 5.x only if a tool needs it as a library |
+| CSS | Tailwind v4 via **`@tailwindcss/vite`** | no PostCSS |
+| Bundling | Vite 8 (Rolldown + Oxc) via vinext | — |
+| Dead code | **knip** with a `knip.json` (mark files started by scripts as entries) | run in `prepr` |
+| Tests | `bun test` (unit, D1 via a bun:sqlite shim) — or vitest 5 + `@cloudflare/vitest-plugin` for Worker code in workerd (as Tally); Playwright latest (e2e + billing suite on a local stack) | see "Fast Playwright in CI" below |
+
+Never add ESLint, Prettier, husky or lefthook. The only config package is **`oxlint-config-sahgood`** (the owner's own),
+installed from npm as `^1.x` (`npm view oxlint-config-sahgood`) — never a GitHub commit pin. Keep every package on its
+latest release (`bun outdated` should list only real constraints, e.g. a peer that pins an exact version); resolve
+`vite` to the latest 8.x (add it as an explicit devDependency if a transitive copy lags).
+
+## Dependencies: essentials only, copy the rest
+
+Every package is code you trust to run on your machine, in CI and in production. **Install a library only if it is
+essential; otherwise copy the function you need into the project.**
+
+A library is **essential** when at least one of these holds:
+- It is the framework or runtime (Next.js, React, vinext, Vite, Hono, Drizzle, the Cloudflare plugins).
+- It is **security-critical** and maintained by people whose job is that domain: auth (Better Auth), payments
+  (Stripe), request signing/crypto (`aws4fetch`), webhook verification. Never hand-copy these: you'd stop getting
+  their security fixes.
+- Replacing it would mean owning a large or subtle body of code (an ORM, a charting or animation engine, a rich-text
+  editor).
+
+Everything else gets **copied in** instead of installed: class-name joiners (`clsx`-style, ~15 lines), the handful of
+icons actually used (SVG components, not an icon package), small hooks, debounce/throttle, slugify, date formatting
+(use `Intl`), tiny validators, one-off helpers.
+
+When you copy:
+- Put it in `lib/` (or `components/icons.tsx` for icons), typed, with only the parts you use.
+- Keep a one-line attribution comment with the source and license (MIT/ISC/Apache need the notice).
+- Add a unit test for the behaviour you rely on.
+
+Before every `bun add`, ask: is this essential by the rules above? If not, copy it. Run `knip` to delete anything
+unused, and re-check the list when a dependency's use shrinks to a few functions.
+
+**Supply chain** (`bunfig.toml`): `[install] minimumReleaseAge = 259200` (3 days) and
+`minimumReleaseAgeExcludes = ["oxlint-config-sahgood"]`. Keep `trustedDependencies` empty or minimal; Bun blocks
+install scripts by default, so leave that on.
+
+## Gates: local first, CI minimal
+
+Most checking happens on the developer's machine; GitHub Actions minutes are spent only on what must never break.
+
+| Gate | When | Runs |
+| --- | --- | --- |
+| `.githooks/pre-commit` | every commit | oxfmt `--check` + oxlint on the **staged files only** (NUL-safe paths, so another session's unfinished files never block a commit), then **typecheck, unit tests and build** (owner's rule: local checks gate every commit, rebase and PR — CI no longer runs them). Fails loudly if `bun` is missing. |
+| `bun run prepr` | before opening a PR | everything: format check, lint, knip, typecheck, build, Worker-size gate (≤3 MiB gzip), e2e, and the integration stack up → test → down (trap-guarded) |
+| CI `e2e` job | PR + push | **E2E only** (Playwright, plus the billing suite where there is one). No lint, typecheck, unit or build jobs. |
+| CI `deploy` job | push to `main` only | typecheck + unit as a last guard, apply remote D1 migrations, deploy with `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (repo secrets; a **custom API token** scoped to the one account + zone: the "Edit Cloudflare Workers" template plus D1 Edit) and plain vars from repo variables |
+
+Install the hook per worktree, never in the shared config (a plain `git config core.hooksPath` in one worktree rewires every worktree of the repo): `"prepare": "git config extensions.worktreeConfig true && git config --worktree core.hooksPath .githooks || true"` (runs on `bun install`). No husky,
+lefthook or lint-staged.
+
+`.githooks/pre-commit` (chmod +x; the project needs `typecheck`, `test:unit` and `build` scripts):
+
+```sh
+#!/usr/bin/env sh
+# Local gate (CI runs only E2E): oxfmt + oxlint on the STAGED files, then typecheck, unit tests, build.
+# Staged-only lint means another session's unfinished files never block a commit.
+if ! command -v bun >/dev/null 2>&1; then
+  echo "pre-commit: bun is not installed or not on PATH (https://bun.sh)." >&2
+  exit 1
+fi
+set -e
+cd "$(git rev-parse --show-toplevel)"
+# Added/copied/modified/renamed files, NUL-separated (paths like app/(protected)/... survive).
+staged() { git diff --cached -z --name-only --diff-filter=ACMR -- "$@"; }
+has_staged() { ! git diff --cached --quiet --diff-filter=ACMR -- "$@"; }
+
+if has_staged; then
+  staged | xargs -0 bun --bun oxfmt --check --no-error-on-unmatched-pattern --
+fi
+set -- '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.mts' '*.cts'
+if has_staged "$@"; then
+  staged "$@" | xargs -0 bun x oxlint --no-error-on-unmatched-pattern --
+fi
+bun run typecheck
+bun run test:unit
+exec bun run build
+```
+
+**GitHub Actions usage** (minutes are the cost to watch):
+- One E2E job, not a matrix: lint, format, typecheck, unit and build run locally in the hook and `prepr`, not in CI.
+- Runners are pinned to `ubuntu-24.04`, never `ubuntu-latest` (it moved to 26.04, where Playwright can't install browsers).
+- `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }` so a new push cancels the old run.
+- `timeout-minutes: 20` on every job; cache `~/.bun/install/cache` keyed on `bun.lock`; Bun from
+  `bun-version-file: package.json`, Node from `node-version-file: .nvmrc`.
+- Trigger on `pull_request` to `main` and `push` to `main` only; no scheduled runs, no runs on every branch push.
+- Deploy only from `main`; never deploy from a PR. The deploy job uses
+  `environment: production`, its own `concurrency: { group: deploy, cancel-in-progress: false }`, fails loudly when
+  `CLOUDFLARE_API_TOKEN` is missing, and applies remote D1 migrations before deploying (Tally's `deploy.yml`).
+- No per-workflow notify job: the `ci.sahgood.com` webhook Worker (a GitHub webhook on the repo) posts one live
+  Discord message per commit. Add the repo to it instead of adding `ci-notify` steps: webhook URL
+  `https://ci.sahgood.com/github`, events `workflow_run`, JSON, secret from `~/.config/ci-notify/github-webhook-secret`
+  (exact `gh api` command in the ci-notify README). Zero Actions minutes; the daily minutes alert stays in ci-notify.
+
+**Fast Playwright in CI** (Tally 2m25s → 1m04s, trythefit 2m21s → 1m02s):
+- No browser download: `channel: "chrome"` when `process.env.CI` (Google Chrome ships on `ubuntu-24.04` runners),
+  and no `playwright install` step.
+- `fullyParallel: true`, `workers: CI ? "100%" : "50%"`. Specs that write shared data run last as their own project
+  (`dependencies: [...]`) or with `test.describe.configure({ mode: "serial" })`; animation-timing specs get a later
+  project so they run once the CPU is free.
+- CI-only: `retries: 1`, `grepInvert: /screenshots?:/` (review screenshots are local-only), the phone project at
+  `deviceScaleFactor: 1` (no GPU on runners, so WebGL/canvas renders in software), `expect: { timeout: 15_000 }`.
+- Build once with a cache (`.next/cache` keyed on `bun.lock` + a source hash), serve that production build
+  (`next start`) to Playwright in CI, and upload reports/traces only on failure.
+
+## Project `AGENTS.md`
+
+Every repo has an `AGENTS.md` (and never a `CLAUDE.md`, which hides it). Keep it to rules and traps, one line each;
+anything readable from the source stays in the source. Sections, in order:
+
+1. **What it is**: one line (product, runtime, which shape above).
+2. **Commands**: `dev`, `build`, `typecheck`, `lint`, `format`, `test:unit`, `test:e2e`, `prepr`, `deploy`,
+   `db:migrate:local`; which Node (`.nvmrc`) and Bun versions.
+3. **Before committing / before a PR**: the hook runs automatically; run `bun run prepr` before a PR. CI runs only
+   E2E (and the deploy). Any PR that changes what a user sees carries **before and after screenshots** (see Pull requests).
+4. **Config and secrets**: where each kind lives (Worker secrets, plain vars from the deploy shell, `NEXT_PUBLIC_*` at
+   build), the fail-closed dev flags, and "never commit secrets".
+5. **Layout**: where routes, server logic (`lib/`), schema/migrations, tests and scripts live.
+6. **Traps**: the project's own gotchas (migrations before deploy, `.dev.vars` precedence, anything that bit before).
+7. **Owner-only actions**: deploys, DNS, Cloudflare/Stripe/Google account changes, secrets, merges: stop and ask.
+8. **Runbooks**: link `docs/runbooks/` and say which runbook covers deploy, migrations and rollback.
+
+## Pull requests: show it works
+
+Every repo ships `.github/pull_request_template.md`. A PR proves the change works, not just that it compiles:
+
+```markdown
+## What changed
+- 
+
+## Screenshots
+<!-- Required for any change a user can see. Same page, same viewport, before and after. Delete only if nothing visible changed. -->
+| Before | After |
+| --- | --- |
+| ![before](url) | ![after](url) |
+
+## Test plan
+- [ ] `bun run prepr` (format, lint, knip, typecheck, build, worker size, e2e)
+- [ ] Checked in the running app (local or preview): <what was clicked and seen>
+- [ ] Runbook steps followed, if this touches deploy, data or config: <runbook>
+```
+
+- **Screenshots come from the running app**, never a mockup: "before" from `main` (a temporary worktree at
+  `origin/main`, or production), "after" from the branch. Same route, viewport and theme; add a mobile pair (390 px wide)
+  when the layout can change. Capture with `agent-browser` (`open <url>`, `screenshot --full <file>`).
+- **Wait for animations** before capturing (staggered or typed-in content): wait for the last element, or capture with
+  `prefers-reduced-motion` set.
+- **Hosting the images:** GitHub has no API for PR attachments. Push them to an orphan `pr-assets` branch
+  (`pr-<number>/before.png`) and embed `https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/after.png?raw=true`.
+  Never commit screenshots to the feature branch.
+- Agents tick a test-plan box only for what they actually ran; anything left unchecked is named in the PR.
+
+## Runbooks
+
+Operational steps live in `docs/runbooks/<task>.md` (deploy, D1 migrations, rollback, secret rotation, site-lock
+removal, DNS switch), not in someone's head or chat history. Each runbook:
+
+1. **When to use it** and who may run it (owner-only steps marked; agents stop and ask there).
+2. **Preconditions**: the checks to run first (`bun run prepr` green, migrations applied to remote D1, required vars set).
+3. **Steps**, one command each, copy-pasteable.
+4. **Verify after every step that changes something**: the command or page that proves it worked and what "good" looks
+   like (status code, row count, `wrangler tail` line). For anything visible, capture a screenshot of the result and
+   compare it with the before shot.
+5. **Rollback**: how to undo each step, and the point after which undo is no longer possible.
+
+Run a runbook end to end on a preview or test hostname before trusting it for production, and update it in the same PR
+as any change to the steps it covers.
+
+## Analytics: Tally
+
+Tally (`~/dev/sahgood-sites/tally`, served at `tally.sahgood.com`) is the house analytics, Umami-compatible and privacy-focused (no
+ad cookies). Every project gets the tracker in the root layout's `<head>`:
+
+```tsx
+<Script src="https://tally.sahgood.com/script.js" data-website-id="<this site's id from Tally>"
+  data-domains="<prod hostname(s), comma-separated>" strategy="afterInteractive" />
+```
+
+- Create the site in Tally first to get its website id (one id per site, never reused). `data-domains` keeps local
+  and preview traffic out of the stats.
+- Custom events with `umami.track('event-name', { ...props })` (TryTheFit wraps this in `lib/analytics.ts`).
+- Signed-in users: `umami.identify(hmac(user.id))`, a server-computed keyed hash. Never send emails, names or raw ids.
+- The privacy policy names Tally as the analytics provider. If a CSP `script-src` is ever added, allow
+  `https://tally.sahgood.com`.
+- Env names: `NEXT_PUBLIC_TALLY_SCRIPT_URL` and `NEXT_PUBLIC_TALLY_WEBSITE_ID` (never `UMAMI_*`); add them in the
+  host (Vercel/Netlify/Workers) before shipping code that reads them.
+- Location comes free (country, region, city from Cloudflare; no IPs stored). Where to look: the **last 24 h–1 week
+  in Tally** (dashboard or the `tally` MCP); **anything longer in Grafana** on the Proxmox VM (nightly SQLite copy,
+  `grafana` MCP).
+
+## Security baseline (every project)
+
+- **Fail closed, opt into dev conveniences:** dev-only behaviour needs an explicit flag that the deploy preflight
+  refuses: `EMAIL_LOG_ONLY=true` (log emails instead of sending), `R2_LOCAL_FALLBACK=true` (same-origin signed file
+  URLs). Missing provider config throws; it never silently degrades.
+- **Every env var declared** in `cloudflare.config.ts` (`bindings.secret()` / `bindings.text(process.env.X || default)`);
+  undeclared vars never reach the Worker. Plain vars and `NEXT_PUBLIC_*` come from the **deploy shell** at deploy/build
+  time, so `scripts/deploy-preflight.sh` (first step of `bun run deploy`) refuses empty required vars, dev flags, and
+  non-https origins. Secrets go on the Worker; never in git, chat, or shell history (`read -rs`, a `chmod 600` file
+  outside the repo, shred after).
+- **Authorization from the session only:** every query scoped by the session user id; never trust ids from the body.
+- **Redirects:** every `next`/`redirect_to`/`callbackURL` through `toSafeInternalPath`, which rejects `//` and `/\`.
+- **Site lock** while pre-launch: `SITE_LOCK_PASSWORD` secret → password page; cookie = HMAC keyed with a separate
+  secret (not a plain hash), constant-time compare, `noindex` header and `robots` disallow while locked, an edge rate
+  limit on the unlock endpoint, webhook and OAuth callbacks exempt. In production an unset password must fail
+  **closed** unless the lock is explicitly disabled.
+- **IP allowlists** (admin, MCP, internal endpoints) fail closed when unset in production and accept CIDR ranges
+  (Tally's `mcp/ip.ts`). Cookie-authenticated mutations check `Origin`/`Sec-Fetch-Site` (Tally's `auth/guard.ts`);
+  bearer-token auth never falls back to the cookie.
+- **Admin:** `ADMIN_EMAILS` (verified accounts only) + `ADMIN_ALLOWED_IPS` (checks `cf-connecting-ip`) in the app, and
+  a Cloudflare WAF custom rule blocking `/admin*` outside the owner's IP; non-admins get a plain 404.
+- **Headers** via `next.config.mjs headers()` (applies to prerendered pages too): HSTS, nosniff, `X-Frame-Options: DENY`,
+  `Referrer-Policy: strict-origin-when-cross-origin`, Permissions-Policy, CSP `frame-ancestors 'none'; base-uri 'self';
+  object-src 'none'; form-action 'self' https://checkout.stripe.com https://accounts.google.com`.
+- **Edge rate limit** (free plan: 1 rule): `/api/auth/*` and `/api/unlock`, 10 requests / 10 s per IP.
+- **Emails** link to website pages (`/verify-email?token=…`, `/reset-password?token=…`), not `/api/auth/…`.
+
+### Same baseline in a Hono service (Tally shape)
+
+The rules are identical; only where they live changes. Headers: `hono/secure-headers` middleware with the same values.
+Site lock and admin allowlist: Hono middleware reusing the pure helpers from TryTheFit's `lib/site-lock.ts` and
+`lib/admin/access.ts` (no Next.js imports in them). Redirect targets: the same `toSafeInternalPath`. Stripe webhook:
+a `POST` route that verifies with `constructEventAsync` against the `STRIPE_WEBHOOK_SECRET` secret, then records
+`event.id` in a `processed_stripe_events` table in the same D1 `batch()` as its effect (TryTheFit's `lib/credits.ts`
+pattern), so a Stripe retry is a no-op whatever the effect is. Env vars:
+declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the deploy preflight checks the same things.
+
+## New project, in order
+
+1. Copy, per shape:
+   - **Every shape**, from TryTheFit: `.oxlintrc.json` (then pick the base), `oxfmt.config.ts`, `bunfig.toml`,
+     `knip.json`, `.githooks/`, `scripts/{prepr,deploy-preflight,worker-size}.sh`, `.nvmrc`, `utils/safe-redirect.ts`,
+     the `"packageManager"`, `"prepare"` (per-worktree form) and script entries in `package.json`.
+   - **Product app**, also from TryTheFit: `cloudflare.config.ts`, `vite.config.ts`, `next.config.mjs`,
+     `lib/{db,auth,session,password,email,email-templates,storage,site-lock,security-headers}`, `scripts/test-stack.sh`.
+   - **API/service**, from Tally: `wrangler.jsonc`, `src/worker` layout, `web/` (Vite) and its build/deploy scripts;
+     then add the baseline as in the section above.
+   - **Marketing site**, from sahgoodgroup: its Next.js setup; host it on Workers via vinext like the product app.
+2. `bun install` (sets the hook), then `bun run db:generate && bun run db:migrate:local`.
+3. Owner steps (stop and ask): `cf auth login`, create D1/R2, R2 token + CORS + lifecycle, secrets, Google OAuth client,
+   Resend domain, Stripe products/webhook, `CLOUDFLARE_API_TOKEN` for CI. Follow TryTheFit's
+   `docs/superpowers/notes/cloudflare-owner-checklist.md`.
+4. Deploy behind the site lock on a test hostname; smoke-test sign-up email, Google sign-in, checkout, refund, the main
+   feature; then switch the real domain.
+
+## Next.js and marketing-site extras
+
+- Every Next repo sets `agentRules: false` in `next.config` so `next dev` never rewrites `AGENTS.md`.
+- Validate env vars at startup and fail fast (`@t3-oss/env-nextjs` or a small zod schema) where a project has many.
+- Marketing sites ship `app/robots.ts`, `sitemap.ts`, `manifest.ts` and JSON-LD, each with a test, and gate motion
+  on `prefers-reduced-motion`. A site with no server logic can be a static export on Workers static assets instead
+  of a full vinext Worker (cheaper, nothing to secure); move to vinext once it needs server code.
+- Contact forms: Turnstile plus an edge rate limit, and a server-side endpoint, never a secret in `NEXT_PUBLIC_*`.
+- `typecheck` runs `tsc` over every tsconfig project in the repo (root, `web/`, `tests/e2e`), not only the root.
+- Tests: `bun test` for logic; vitest + happy-dom is acceptable for React component tests.
+
+## Gotchas
+
+- oxfmt needs a runtime that can load its `.ts` config: run it as `bun --bun oxfmt`.
+- On Workers `process.env.NODE_ENV` is **not set at runtime**: never gate fail-closed behaviour on it (a
+  "production only" check silently fails open). Decide from explicit vars instead (e.g. lock on unless
+  `SITE_LOCK_DISABLED=true`) and test the no-secrets case in `vite preview`/`wrangler dev`.
+
+- System Node without TS stripping can't load `cloudflare.config.ts` (`ERR_UNKNOWN_FILE_EXTENSION ".ts"`): use nvm's
+  Node from `.nvmrc`. Vite refuses to run under Bun.
+- `.dev.vars`, when present, is the **only** source of local secrets (shell and `.env.local` are ignored).
+- New Drizzle migrations must be applied to the **remote** D1 before deploying code that uses them.
+- Prerendered pages still invoke the Worker (`runWorkerFirst: '/*'`); exclude only static asset folders.
+- Workers' 10 ms CPU limit: measure PBKDF2 on a preview deploy; lower `PBKDF2_ITERATIONS` before real users exist.
+- Stripe Tax needs a head-office address even in test mode, or Checkout fails.
+- A `<img>` loaded without CORS poisons the cache for a later CORS `fetch` of the same URL: use `cache: 'no-store'`.

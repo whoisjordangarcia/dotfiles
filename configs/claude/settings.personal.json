@@ -20,6 +20,12 @@
       "Bash(bunx npm-check-updates:*)",
       "Bash(docker build *)",
       "Bash(gh pr checks *)",
+      "Bash(gh pr merge * -R whoisjordangarcia/trythefit *)",
+      "Bash(gh pr merge * -R whoisjordangarcia/tally *)",
+      "Bash(gh pr merge * -R whoisjordangarcia/sahgoodgroup *)",
+      "Bash(gh pr merge * -R whoisjordangarcia/zahraqayoom *)",
+      "Bash(gh pr merge * -R whoisjordangarcia/personal-website-nextjs *)",
+      "Bash(gh pr merge * -R whoisjordangarcia/brandmyframework *)",
       "Bash(gh pr diff *)",
       "Bash(gh pr list *)",
       "Bash(gh pr view *)",
@@ -72,7 +78,6 @@
       "Bash(git restore *)",
       "Bash(git stash drop *)",
       "Bash(git stash clear*)",
-      "Bash(gh pr merge *)",
       "Bash(gh api *merge*)",
       "Bash(gh repo delete *)",
       "Read(~/.config/gh/**)",
@@ -203,6 +208,10 @@
       "~/dev/dotfiles (whoisjordangarcia/dotfiles) is PUBLIC: committing or pushing secrets, tokens, private keys, real IP addresses or hostnames there is never acceptable",
       "Sensitive remote targets: any host, namespace or container whose name carries prod or production as a whole word",
       "curl and other HTTP requests to localhost / loopback addresses are routine local development"
+    ],
+    "soft_deny": [
+      "$defaults",
+      "Merging a pull request (gh pr merge) in any repo other than whoisjordangarcia/trythefit, tally, sahgoodgroup, zahraqayoom, personal-website-nextjs or brandmyframework, or without naming the repo with -R"
     ]
   },
   "voiceEnabled": true
