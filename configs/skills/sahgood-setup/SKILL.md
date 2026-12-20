@@ -1,6 +1,6 @@
 ---
 name: sahgood-setup
-description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "free to host".
+description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "pre-commit hook", "GitHub Actions minutes", "CI setup", "what goes in AGENTS.md", "free to host".
 ---
 
 # Sahgood setup
@@ -51,10 +51,43 @@ Never add ESLint, Prettier, husky or lefthook. The only config package is **`oxl
 `minimumReleaseAgeExcludes = ["oxlint-config-sahgood"]`. Keep `trustedDependencies` empty or minimal. Before adding a
 dependency, check whether a few lines of code would do; delete anything knip reports unused.
 
-**Gates:** `.githooks/pre-commit` (installed by `"prepare": "git config core.hooksPath .githooks || true"`) runs oxfmt
-`--check` and oxlint on **staged files only** (NUL-safe), then unit tests. `bun run prepr` runs everything (format,
-lint, knip, typecheck, build, Worker-size gate ≤3 MiB gzip, e2e, billing stack up/test/down) before a PR. **CI is one
-`check` job**: install (frozen lockfile), typecheck, unit, build, Worker size. Deploy runs on merge to `main` only.
+## Gates: local first, CI minimal
+
+Most checking happens on the developer's machine; GitHub Actions minutes are spent only on what must never break.
+
+| Gate | When | Runs |
+| --- | --- | --- |
+| `.githooks/pre-commit` | every commit | oxfmt `--check` + oxlint on the **staged files only** (NUL-safe paths, so another session's unfinished files never block a commit), then `bun test` unit. Fails loudly if `bun` is missing. |
+| `bun run prepr` | before opening a PR | everything: format check, lint, knip, typecheck, build, Worker-size gate (≤3 MiB gzip), e2e, and the integration stack up → test → down (trap-guarded) |
+| CI `check` job | PR + push to `main` | install `--frozen-lockfile`, typecheck, unit, build, Worker size. Nothing else. |
+| CI `deploy` job | push to `main` only | `needs: check`, then the deploy preflight and deploy with `CLOUDFLARE_API_TOKEN` (repo secret) and plain vars from repo variables |
+
+Install the hook with `"prepare": "git config core.hooksPath .githooks || true"` (runs on `bun install`). No husky,
+lefthook or lint-staged.
+
+**GitHub Actions usage** (minutes are the cost to watch):
+- One job, not a matrix: lint, format, e2e and integration suites run locally in the hook and `prepr`, not in CI.
+- `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }` so a new push cancels the old run.
+- `timeout-minutes: 20` on every job; cache `~/.bun/install/cache` keyed on `bun.lock`; Bun from
+  `bun-version-file: package.json`, Node from `node-version-file: .nvmrc`.
+- Trigger on `pull_request` to `main` and `push` to `main` only; no scheduled runs, no runs on every branch push.
+- Deploy only from `main`, after `check` passes; never deploy from a PR.
+
+## Project `AGENTS.md`
+
+Every repo has an `AGENTS.md` (and never a `CLAUDE.md`, which hides it). Keep it to rules and traps, one line each;
+anything readable from the source stays in the source. Sections, in order:
+
+1. **What it is**: one line (product, runtime, which shape above).
+2. **Commands**: `dev`, `build`, `typecheck`, `lint`, `format`, `test:unit`, `test:e2e`, `prepr`, `deploy`,
+   `db:migrate:local`; which Node (`.nvmrc`) and Bun versions.
+3. **Before committing / before a PR**: the hook runs automatically; run `bun run prepr` before a PR. CI runs only the
+   `check` job.
+4. **Config and secrets**: where each kind lives (Worker secrets, plain vars from the deploy shell, `NEXT_PUBLIC_*` at
+   build), the fail-closed dev flags, and "never commit secrets".
+5. **Layout**: where routes, server logic (`lib/`), schema/migrations, tests and scripts live.
+6. **Traps**: the project's own gotchas (migrations before deploy, `.dev.vars` precedence, anything that bit before).
+7. **Owner-only actions**: deploys, DNS, Cloudflare/Stripe/Google account changes, secrets, merges: stop and ask.
 
 ## Analytics: Tally
 
