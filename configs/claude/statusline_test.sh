@@ -688,11 +688,18 @@ printf "\n\033[0;35m━━━ Width Fit (no-wrap / anti double-render) ━\033[0
 # Display columns as the terminal draws them: wcwidth via zsh ${(m)#} (NOT
 # `wc -L` — BSD/macOS wc counts bytes, only GNU wc uses wcwidth) plus one per
 # U+FE0F variation selector (wcwidth counts VS16 as 0 but ⚠️ renders 2 wide).
+# Both zsh ${(m)#} and bash ${#} count in the current locale: when LANG names a
+# locale that isn't installed (en_US.UTF-8 on a minimal Linux box), they fall
+# back to C and count BYTES, so a correctly clamped line measures several
+# columns too wide. Measure under a UTF-8 locale that exists; with none, keep
+# the caller's locale (a bare shell then measures as before).
+MEASURE_LOCALE=$(locale -a 2>/dev/null | grep -im1 -E '^(C\.utf-?8|en_US\.utf-?8|UTF-8)$' || true)
 disp_width() {
   local stripped novs
+  [ -n "$MEASURE_LOCALE" ] && local LC_ALL="$MEASURE_LOCALE"
   stripped=$(printf '%s' "$1" | strip_ansi)
   novs=${stripped//$'️'/}
-  printf '%s' $(( $(zsh -c 'print -rn -- ${(m)#1}' _ "$stripped") + ${#stripped} - ${#novs} ))
+  printf '%s' $(( $(LC_ALL="${MEASURE_LOCALE:-${LC_ALL:-}}" zsh -c 'print -rn -- ${(m)#1}' _ "$stripped") + ${#stripped} - ${#novs} ))
 }
 
 assert_within_cols() {
