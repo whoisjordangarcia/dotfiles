@@ -1,6 +1,6 @@
 ---
 name: sahgood-setup
-description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "pre-commit hook", "GitHub Actions minutes", "CI setup", "what goes in AGENTS.md", "free to host".
+description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "pre-commit hook", "GitHub Actions minutes", "CI setup", "what goes in AGENTS.md", "free to host", "free plan limits", "public data feed", "cron to R2", "edge caching".
 ---
 
 # Sahgood setup
@@ -16,6 +16,7 @@ Pick the project shape, then copy from its reference repo rather than reinventin
 | Product app with accounts, files or payments | `~/dev/sahgood-sites/trythefit` (branch `feat/cloudflare` until merged) | Next.js on Workers via **vinext** (`cloudflare.config.ts`, `cf`) |
 | API or service with a small UI | `~/dev/sahgood-sites/tally` | **Hono** on Workers (`wrangler.jsonc`) + a Vite web app |
 | Marketing or company site | `~/dev/sahgood-sites/sahgoodgroup` | Next.js; prerendered pages, no accounts |
+| Live dashboard over public data feeds | `~/dev/sahgood-sites/omniscope` (after its Cloudflare migration) | Vite SPA on Workers static assets + cron Worker → R2 snapshots on a cached custom domain |
 | Shared lint/format config | `~/dev/sahgood-sites/oxlint-config-sahgood` (published to npm) | — |
 
 Every shape uses the Tooling, Analytics and Security sections below.
@@ -185,7 +186,7 @@ Every repo ships `.github/pull_request_template.md`. A PR proves the change work
 
 - **Screenshots come from the running app**, never a mockup: "before" from `main` (a temporary worktree at
   `origin/main`, or production), "after" from the branch. Same route, viewport and theme; add a mobile pair (390 px wide)
-  when the layout can change. Capture with `agent-browser` (`open <url>`, `screenshot --full <file>`).
+  when the layout can change. Capture with `browse` (`browse navigate <url>` → tab id, `browse emulate` for the viewport, `browse screenshot --tab <id> --fullPage --scale device --path <file>`; the `show-image` skill has the full sequence).
 - **Wait for animations** before capturing (staggered or typed-in content): wait for the last element, or capture with
   `prefers-reduced-motion` set.
 - **Hosting the images:** GitHub has no API for PR attachments. Push them to an orphan `pr-assets` branch
@@ -230,6 +231,45 @@ ad cookies). Every project gets the tracker in the root layout's `<head>`:
 - Location comes free (country, region, city from Cloudflare; no IPs stored). Where to look: the **last 24 h–1 week
   in Tally** (dashboard or the `tally` MCP); **anything longer in Grafana** on the Proxmox VM (nightly SQLite copy,
   `grafana` MCP).
+
+## Free plan: $0, safe and fast
+
+Every project must run on Cloudflare's **free plan** with nothing that can bill. Design around these limits up front;
+they decide the architecture, not just the config.
+
+| Limit (free plan) | Value | Design rule |
+| --- | --- | --- |
+| CPU per invocation, **crons included** | 10 ms | Never `JSON.parse` or transform a multi-MB payload in a Worker. Store upstream bytes as received; trim in the browser. Network wait does not count. |
+| Worker requests | 100k / day | Anything polled by browsers must not go through the Worker. Static assets and cached R2 custom-domain reads don't count. |
+| Subrequests | 50 per invocation | Stagger scheduled fetches across minutes; one `* * * * *` cron picks what is due from the minute. |
+| Cron triggers | 5 per Worker, 1 min minimum | One trigger, cadence per job in code. |
+| R2 | 10 GB, 1M Class A, 10M Class B / month | Budget writes in the design; guard them in code (Tally's `R2_MAX_*` vars) so the month stops writing before it bills. |
+| Cache Rules / rate limiting | 10 rules; rate-limit binding free | Edge caching and per-IP limits cost nothing: use them. |
+
+**Shared public data (feeds, catalogues, open APIs): pull once, serve from the edge.** A scheduled Worker fetches each
+feed on its own cadence and writes it to R2 (`feeds/v1/<name>`, overwritten in place, `httpMetadata.cacheControl` set
+to `public, max-age=<ttl>, stale-while-revalidate=<2×ttl>`). Browsers read it from the bucket's **custom domain**
+(`data.<app>.<domain>`) behind one Cache Rule (eligible for cache, edge TTL from origin; JSON isn't cached by default).
+Upstream load is then fixed by the schedule, not by traffic, and reads never touch the Worker. Omniscope
+(`~/dev/sahgood-sites/omniscope`) is the reference.
+- Only republished **public** data may live in a public bucket, in its own bucket. User files stay in a private
+  bucket with presigned URLs (Stack table). `r2.dev` access stays off; CORS allows only the app's origins.
+- Validate before overwriting (status, content-type, minimum size); on failure keep the old object, so the app shows
+  slightly older data instead of an error. Expose `Last-Modified` so the UI can show the data's age.
+- Respect upstream rules: one request where one will do, a `User-Agent` naming the app, treat "not modified" answers
+  as success, no retry loops on throttling (CelesTrak, Nominatim and Overpass all ban hammering).
+
+**Per-user or per-viewport lookups** (geocoding, search, map-area queries) go through same-origin Worker routes that
+normalise the input (round coordinates, upper-case ids), serve from `caches.default` first, check `Sec-Fetch-Site`
+(set `Vary` on every outcome, `no-store` on errors) and sit behind a rate-limit binding.
+
+**Secrets never ship to the browser.** A key in `VITE_*` / `NEXT_PUBLIC_*` is public; move the call behind a Worker
+route with the key as a secret. Keys that must be client-side (map tiles) get an HTTP-referrer restriction in the
+provider's console.
+
+**Fast by default:** static assets for the app shell, edge-cached snapshots with stale-while-revalidate (no visitor
+waits on an upstream), small payloads (store the most compact format the upstream offers), and no upstream call on
+the request path that a cached copy could answer.
 
 ## Security baseline (every project)
 
@@ -294,6 +334,8 @@ declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the de
   on `prefers-reduced-motion`. A site with no server logic can be a static export on Workers static assets instead
   of a full vinext Worker (cheaper, nothing to secure); move to vinext once it needs server code.
 - Contact forms: Turnstile plus an edge rate limit, and a server-side endpoint, never a secret in `NEXT_PUBLIC_*`.
+- Every site names its operator: the footer reads "<Product> is operated by SAH GOOD GROUP LLC" next to the
+  copyright (the legal entity in the privacy policy and terms), and signed-in app shells carry the same line.
 - `typecheck` runs `tsc` over every tsconfig project in the repo (root, `web/`, `tests/e2e`), not only the root.
 - Tests: `bun test` for logic; vitest + happy-dom is acceptable for React component tests.
 
