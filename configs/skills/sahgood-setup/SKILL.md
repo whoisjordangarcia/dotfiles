@@ -203,6 +203,9 @@ declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the de
 ## Gotchas
 
 - oxfmt needs a runtime that can load its `.ts` config: run it as `bun --bun oxfmt`.
+- On Workers `process.env.NODE_ENV` is **not set at runtime**: never gate fail-closed behaviour on it (a
+  "production only" check silently fails open). Decide from explicit vars instead (e.g. lock on unless
+  `SITE_LOCK_DISABLED=true`) and test the no-secrets case in `vite preview`/`wrangler dev`.
 
 - System Node without TS stripping can't load `cloudflare.config.ts` (`ERR_UNKNOWN_FILE_EXTENSION ".ts"`): use nvm's
   Node from `.nvmrc`. Vite refuses to run under Bun.
