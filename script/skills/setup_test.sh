@@ -5,7 +5,15 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 
 TEST_HOME=$(mktemp -d)
-trap 'rm -rf "$TEST_HOME"' EXIT
+# A three-skill fixture stands in for configs/skills: setup.sh decides by name, so these cover every branch
+# (synced everywhere, personal-only, Omarchy overlap) at a fraction of the copying.
+FIXTURE=$(mktemp -d)
+trap 'rm -rf "$TEST_HOME" "$FIXTURE"' EXIT
+for s in dotfiles diagnose-crash omarchy-ida-vm; do
+	mkdir -p "$FIXTURE/$s"
+	cp "$REPO_ROOT/configs/skills/$s/SKILL.md" "$FIXTURE/$s/SKILL.md"
+done
+echo "# third-party notices" >"$FIXTURE/THIRD-PARTY.md"
 
 fail() {
 	echo "FAIL $*" >&2
@@ -25,8 +33,8 @@ seed_home() {
 	echo "# omarchy diagnose-crash" >"$TEST_HOME/omarchy/diagnose-crash/SKILL.md"
 }
 
-run_setup() {
-	env -u WORK_ENV HOME="$TEST_HOME" DOT_ENVIRONMENT="$1" DOT_OMARCHY_SKILLS="$TEST_HOME/omarchy" "$REPO_ROOT/script/skills/setup.sh" >/dev/null 2>&1 ||
+run_setup() { # a subshell + exec instead of env(1): one fork fewer per run
+	(unset WORK_ENV; HOME="$TEST_HOME" DOT_ENVIRONMENT="$1" DOT_OMARCHY_SKILLS="$TEST_HOME/omarchy" DOT_SKILLS_SRC="$FIXTURE" exec "$REPO_ROOT/script/skills/setup.sh" >/dev/null 2>&1) ||
 		fail "setup.sh exited non-zero in $1 mode"
 }
 

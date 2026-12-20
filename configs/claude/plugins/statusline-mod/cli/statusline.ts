@@ -33,8 +33,11 @@ const write = (file: string, text: string) => {
   renameSync(`${file}.${process.pid}`, file)
 }
 
-const PR_DIR = '/tmp/claude-statusline-pr-cache'
-const GIT_DIR = '/tmp/claude-statusline-git-cache'
+// The caches' root. Only the tests set STATUSLINE_TMPDIR: a scratch dir per run, so they neither read nor wipe a live
+// session's caches, and their sections can run side by side.
+const TMP = process.env.STATUSLINE_TMPDIR || '/tmp'
+const PR_DIR = `${TMP}/claude-statusline-pr-cache`
+const GIT_DIR = `${TMP}/claude-statusline-git-cache`
 
 async function fetchPr(cwd: string, branch: string, file: string) {
   const p = await collectPr(io, cwd, branch)
@@ -81,9 +84,10 @@ if (state.rate5h.pct !== -1 || state.rate7d.pct !== -1) {
 const cwd = state.cwd
 let shared: Shared | undefined
 const sid = typeof input.session_id === 'string' ? input.session_id : ''
-if (sid && existsSync(`/tmp/statusline-mod/${sid}.state`)) {
+const stateFile = `${TMP}/statusline-mod/${sid}.state`
+if (sid && existsSync(stateFile)) {
   try {
-    const s = JSON.parse(readFileSync(`/tmp/statusline-mod/${sid}.state`, 'utf8')) as Shared
+    const s = JSON.parse(readFileSync(stateFile, 'utf8')) as Shared
     if (s.cwd === cwd) shared = s
   } catch {
     // Mid-write: collect this run instead.
@@ -91,7 +95,7 @@ if (sid && existsSync(`/tmp/statusline-mod/${sid}.state`)) {
 }
 
 // A spinner only ticks while its file does; a session killed mid-reply mustn't leave one spinning.
-if (shared?.speed?.spin && age(`/tmp/statusline-mod/${sid}.state`) > 3) shared.speed = { rate: shared.speed.rate }
+if (shared?.speed?.spin && age(stateFile) > 3) shared.speed = { rate: shared.speed.rate }
 // The mod draws running dev servers and the PR above the prompt, so the line leaves them out.
 if (shared) Object.assign(state, shared, { nodeApps: [], pr: undefined, ci: '' })
 else if (cwd && existsSync(cwd)) {
@@ -125,7 +129,7 @@ else if (cwd && existsSync(cwd)) {
       state.ci = readFileSync(`${prFile}_ci`, 'utf8')
     }
   }
-  const nodeFile = `/tmp/claude-statusline-node-cache/${key}_node`
+  const nodeFile = `${TMP}/claude-statusline-node-cache/${key}_node`
   if (existsSync(`${cwd}/package.json`) || existsSync(nodeFile)) {
     if (age(nodeFile) >= 30) write(nodeFile, (await collectNodeApps(io, cwd)).join(' '))
     state.nodeApps = readFileSync(nodeFile, 'utf8').split(' ').filter(Boolean)

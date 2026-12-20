@@ -10,15 +10,10 @@ FAIL=0
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
-check() {
-	if [ "$2" = "$3" ]; then
-		printf '✓ %s\n' "$1"
-		PASS=$((PASS + 1))
-	else
-		printf '✗ %s\n  expected: %q\n  actual:   %q\n' "$1" "$2" "$3"
-		FAIL=$((FAIL + 1))
-	fi
-}
+# Checks are queued and reported in order by report() at the end, so every `qc` check (below) can be evaluated by
+# one python3 run instead of one per check.
+CN=() CE=() CA=() CS=() QI=() QX=()
+check() { CN+=("$1"); CE+=("$2"); CA+=("$3"); CS+=(""); QI+=(""); QX+=(""); }
 
 command -v python3 >/dev/null || { echo "python3 missing: skipped"; exit 77; }
 export PYTHONIOENCODING=utf-8 REX_MAIN_DIR="$T/home"
@@ -39,42 +34,95 @@ cat >"$T/home/inbox.md" <<'EOF'
 EOF
 cp "$T/home/inbox.md" "$T/inbox.orig"
 
-# q ID EXPR: a python expression over `i`, the parsed item with that id (or None).
-q() { "$RQ" list --all --json | python3 -c "import json,sys; i=next((x for x in json.load(sys.stdin) if x['id']=='$1'),None); print($2)"; }
+# The tool is the slow part, so `list --json` runs once per inbox state, not once per check.
+# qc NAME EXPECTED ID EXPR queues a check whose actual value is str(EXPR), a python expression over `i` (the parsed
+# item with that id, or None), `I` (items by id) and `L` (the whole list) as the next qrun saw them.
+# qrun [ARGS...] saves "$RQ list ARGS --json" for the qc checks queued since the last qrun. It runs in the background
+# on a copy of the inbox dir as it is now (later steps change the sidecars), and report() waits for it.
+SNAP=0 QPIDS=()
+qc() { CN+=("$1"); CE+=("$2"); CA+=(""); CS+=("$T/list.$SNAP.json"); QI+=("$3"); QX+=("$4"); }
+qrun() {
+	cp -R "$REX_MAIN_DIR" "$T/home.$SNAP"
+	REX_MAIN_DIR="$T/home.$SNAP" "$RQ" list "$@" --json >"$T/list.$SNAP.json" &
+	QPIDS+=("$!")
+	SNAP=$((SNAP + 1))
+}
+
+report() {
+	local k v actual
+	local -a args=() vals=()
+	for k in "${QPIDS[@]}"; do wait "$k" || { echo "rex-question list failed" >&2; FAIL=$((FAIL + 1)); }; done
+	for k in "${!CN[@]}"; do [ -n "${CS[$k]}" ] && args+=("${CS[$k]}" "${QI[$k]}" "${QX[$k]}"); done
+	if [ "${#args[@]}" -gt 0 ]; then
+		while IFS= read -r -d '' v; do vals+=("$v"); done < <(python3 -c '
+import json, sys
+a, seen = sys.argv[1:], {}
+for k in range(0, len(a), 3):
+    if a[k] not in seen:
+        with open(a[k], encoding="utf-8") as f:
+            L = json.load(f)
+        seen[a[k]] = (L, {x["id"]: x for x in L})
+    L, I = seen[a[k]]
+    i = I.get(a[k + 1])
+    try:
+        v = str(eval(a[k + 2]))
+    except Exception as e:
+        v = "error: %r" % e
+    sys.stdout.write(v + "\0")
+' "${args[@]}")
+	fi
+	v=0
+	for k in "${!CN[@]}"; do
+		if [ -n "${CS[$k]}" ]; then
+			actual=${vals[$v]-}
+			v=$((v + 1))
+		else
+			actual=${CA[$k]}
+		fi
+		if [ "${CE[$k]}" = "$actual" ]; then
+			printf '✓ %s\n' "${CN[$k]}"
+			PASS=$((PASS + 1))
+		else
+			printf '✗ %s\n  expected: %q\n  actual:   %q\n' "${CN[$k]}" "${CE[$k]}" "$actual"
+			FAIL=$((FAIL + 1))
+		fi
+	done
+}
 
 # --- parsing -------------------------------------------------------------------
-check "ticked lines are not listed" "None" "$(q open-sessions-1 i)"
-check "ticket from the header" "ABC-120" "$(q open-sessions-3 "i['ticket']")"
-check "title without the PR" "Show widget metrics as a table" "$(q open-sessions-3 "i['title']")"
-check "PR number" "210" "$(q open-sessions-3 "i['pr']")"
-check "options split, trailing 'or' dropped" "a|build it in #210 (code change, then push)" "$(q open-sessions-3 "i['options'][0]['key']+'|'+i['options'][0]['text']")"
-check "last option stops at its sentence" "drop the criterion and record it as out of scope" "$(q open-sessions-3 "i['options'][1]['text']")"
-check "the rest becomes the note" "UPDATE: does not hold the #210 merge; if Sam says it is needed, it becomes a follow-up ticket." "$(q open-sessions-3 "i['note']")"
-check "'Options once she replies:' leaves the ask" "Nothing for you unless you want to answer instead." "$(q open-sessions-3 "i['ask'][-50:]")"
-check "no options, nothing recommended" "False" "$(q open-sessions-3 "any(o['recommended'] for o in i['options'])")"
-check "'No ticket ·' header: no ticket" "|Demo website" "$(q 3d-blender-2 "i['ticket']+'|'+i['title']")"
-check "'Answer E or F.' becomes two options" "e:E f:F" "$(q 3d-blender-2 "' '.join(o['key']+':'+o['text'] for o in i['options'])")"
-check "trailing 'yes / no.' becomes yes/no" "yes no" "$(q no-ticket-1 "' '.join(o['text'] for o in i['options'])")"
-check "numbered options" "1 2 3 4" "$(q open-sessions-16 "' '.join(o['key'] for o in i['options'])")"
-check "'(recommended)' marks that option" "True False" "$(q open-sessions-16 "' '.join(str(o['recommended']) for o in i['options'][:2])")"
-check "PR with a suffix" "214" "$(q open-sessions-16 "i['pr']")"
-check "trailing 'Detail:' is a note" "Detail: runs/open-sessions/workers/abc-127-export.md" "$(q open-sessions-16 "i['note']")"
-check "'— recommended' marks option a" "True False" "$(q in-progress-1 "' '.join(str(o['recommended']) for o in i['options'])")"
-check "'Either way' sentence is a note" "Either way the worker force-pushes its own branch (no PR is open)." "$(q in-progress-1 "i['note']")"
-check "'(no PR yet)' stays in the title" "Wallet pass (no PR yet)" "$(q in-progress-1 "i['title']")"
-check "trailing period dropped" "something else (say what)" "$(q in-progress-2 "i['options'][2]['text']")"
-check "uppercase (A)/(B) keys lowered" "a b" "$(q no-ticket-4 "' '.join(o['key'] for o in i['options'])")"
-check "two PRs" "163, 146" "$(q acceptance-testing-on-tst-2 "i['pr']")"
-check "every open line is listed" "10" "$("$RQ" list --all --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+qc "ticked lines are not listed" "None" open-sessions-1 "i"
+qc "ticket from the header" "ABC-120" open-sessions-3 "i['ticket']"
+qc "title without the PR" "Show widget metrics as a table" open-sessions-3 "i['title']"
+qc "PR number" "210" open-sessions-3 "i['pr']"
+qc "options split, trailing 'or' dropped" "a|build it in #210 (code change, then push)" open-sessions-3 "i['options'][0]['key']+'|'+i['options'][0]['text']"
+qc "last option stops at its sentence" "drop the criterion and record it as out of scope" open-sessions-3 "i['options'][1]['text']"
+qc "the rest becomes the note" "UPDATE: does not hold the #210 merge; if Sam says it is needed, it becomes a follow-up ticket." open-sessions-3 "i['note']"
+qc "'Options once she replies:' leaves the ask" "Nothing for you unless you want to answer instead." open-sessions-3 "i['ask'][-50:]"
+qc "no options, nothing recommended" "False" open-sessions-3 "any(o['recommended'] for o in i['options'])"
+qc "'No ticket ·' header: no ticket" "|Demo website" 3d-blender-2 "i['ticket']+'|'+i['title']"
+qc "'Answer E or F.' becomes two options" "e:E f:F" 3d-blender-2 "' '.join(o['key']+':'+o['text'] for o in i['options'])"
+qc "trailing 'yes / no.' becomes yes/no" "yes no" no-ticket-1 "' '.join(o['text'] for o in i['options'])"
+qc "numbered options" "1 2 3 4" open-sessions-16 "' '.join(o['key'] for o in i['options'])"
+qc "'(recommended)' marks that option" "True False" open-sessions-16 "' '.join(str(o['recommended']) for o in i['options'][:2])"
+qc "PR with a suffix" "214" open-sessions-16 "i['pr']"
+qc "trailing 'Detail:' is a note" "Detail: runs/open-sessions/workers/abc-127-export.md" open-sessions-16 "i['note']"
+qc "'— recommended' marks option a" "True False" in-progress-1 "' '.join(str(o['recommended']) for o in i['options'])"
+qc "'Either way' sentence is a note" "Either way the worker force-pushes its own branch (no PR is open)." in-progress-1 "i['note']"
+qc "'(no PR yet)' stays in the title" "Wallet pass (no PR yet)" in-progress-1 "i['title']"
+qc "trailing period dropped" "something else (say what)" in-progress-2 "i['options'][2]['text']"
+qc "uppercase (A)/(B) keys lowered" "a b" no-ticket-4 "' '.join(o['key'] for o in i['options'])"
+qc "two PRs" "163, 146" acceptance-testing-on-tst-2 "i['pr']"
+qc "every open line is listed" "10" - "len(L)"
 
-check "'Pick any' is multi-select" "True" "$(q open-sessions-16 "i['multi']")"
-check "'both' … 'none' is multi-select" "True" "$(q 3d-blender-4 "i['multi']")"
-check "a plain choice is single" "False False" "$(q in-progress-1 "i['multi']") $(q no-ticket-4 "i['multi']")"
+qc "'Pick any' is multi-select" "True" open-sessions-16 "i['multi']"
+qc "'both' … 'none' is multi-select" "True" 3d-blender-4 "i['multi']"
+qc "a plain choice is single" "False False" in-progress-1 "str(i['multi']) + ' ' + str(I['no-ticket-4']['multi'])"
 
 # --- trailing date ---------------------------------------------------------------
-check "the ' · @date' suffix is hidden from the ask and options" "Ship it?|no" "$(q dated-1 "i['ask']+'|'+i['options'][1]['text']")"
-check "the date is kept on the item" "2026-12-10T11:30" "$(q dated-1 "i['date']")"
-check "a line without a date has none" "" "$(q open-sessions-3 "i['date']")"
+qc "the ' · @date' suffix is hidden from the ask and options" "Ship it?|no" dated-1 "i['ask']+'|'+i['options'][1]['text']"
+qc "the date is kept on the item" "2026-12-10T11:30" dated-1 "i['date']"
+qc "a line without a date has none" "" open-sessions-3 "i['date']"
+qrun --all
 check "the date stays in the file" "1" "$(grep -c 'dated-1 .* · @2026-12-10T11:30$' "$T/home/inbox.md")"
 
 # --- sidecar -------------------------------------------------------------------
@@ -82,17 +130,21 @@ cat >"$T/home/questions/in-progress-2.json" <<'EOF'
 {"ticket": "ABC-177", "title": "Wallet pass check-in", "pr": "#301", "ask": "Keep the new card-found screen?",
  "options": ["keep it as built", {"key": "b", "text": "go straight to the record"}], "recommended": "b"}
 EOF
-check "sidecar title, pr, ask" "Wallet pass check-in|301|Keep the new card-found screen?" "$(q in-progress-2 "i['title']+'|'+i['pr']+'|'+i['ask']")"
-check "sidecar options replace the parsed ones" "a:keep it as built:False b:go straight to the record:True" \
-	"$(q in-progress-2 "' '.join(o['key']+':'+o['text']+':'+str(o['recommended']) for o in i['options'])")"
-check "no multiSelect key: single" "False" "$(q in-progress-2 "i['multi']")"
+qc "sidecar title, pr, ask" "Wallet pass check-in|301|Keep the new card-found screen?" in-progress-2 "i['title']+'|'+i['pr']+'|'+i['ask']"
+qc "sidecar options replace the parsed ones" "a:keep it as built:False b:go straight to the record:True" \
+	in-progress-2 "' '.join(o['key']+':'+o['text']+':'+str(o['recommended']) for o in i['options'])"
+qc "no multiSelect key: single" "False" in-progress-2 "i['multi']"
+qrun --all
 echo '{"multiSelect": true}' >"$T/home/questions/acceptance-testing-on-tst-2.json"
-check "sidecar multiSelect: true, prose options kept" "True 3" "$(q acceptance-testing-on-tst-2 "i['multi'], len(i['options'])" | tr -d '(),')"
+qc "sidecar multiSelect: true, prose options kept" "True 3" acceptance-testing-on-tst-2 "str(i['multi']) + ' ' + str(len(i['options']))"
+qrun --all
 echo '{"multiSelect": false}' >"$T/home/questions/open-sessions-16.json"
-check "sidecar multiSelect: false beats the prose" "False" "$(q open-sessions-16 "i['multi']")"
+qc "sidecar multiSelect: false beats the prose" "False" open-sessions-16 "i['multi']"
+qrun --all
 rm "$T/home/questions/open-sessions-16.json"
 echo '{not json' >"$T/home/questions/in-progress-1.json"
-check "a broken sidecar falls back to the prose" "2" "$(q in-progress-1 "len(i['options'])")"
+qc "a broken sidecar falls back to the prose" "2" in-progress-1 "len(i['options'])"
+qrun --all
 
 # --- session filter + delivery (stub rex) --------------------------------------
 cat >"$T/bin/rex" <<'EOF'
@@ -118,10 +170,10 @@ chmod +x "$T/bin/rex"
 export PATH="$T/bin:$PATH" REX_LOG="$T/rex.log" REX_BLOCK="block:pane"
 : >"$REX_LOG"
 
-check "this session's items only" "dated-1 in-progress-1 in-progress-2" \
-	"$("$RQ" list --json | python3 -c 'import json,sys; print(" ".join(i["id"] for i in json.load(sys.stdin)))')"
-check "--session by label" "3d-blender-2 no-ticket-1 no-ticket-4 3d-blender-4" \
-	"$("$RQ" list --json --session 'No ticket' | python3 -c 'import json,sys; print(" ".join(i["id"] for i in json.load(sys.stdin)))')"
+qc "this session's items only" "dated-1 in-progress-1 in-progress-2" - "' '.join(x['id'] for x in L)"
+qrun
+qc "--session by label" "3d-blender-2 no-ticket-1 no-ticket-4 3d-blender-4" - "' '.join(x['id'] for x in L)"
+qrun --session 'No ticket'
 
 : >"$REX_LOG"
 out=$("$RQ" answer in-progress-2 --dry-run 1)
@@ -170,6 +222,7 @@ check "owner with no Rex session: refused" "no '◆ orchestrator' tab for owner 
 REX_FAIL_SEND=1 "$RQ" answer open-sessions-3 a >/dev/null 2>&1
 check "a failed send leaves the line open" "" "$(diff "$T/inbox.before" "$T/home/inbox.md")"
 
+report
 echo
 if [ "$FAIL" -eq 0 ]; then
 	echo "All $PASS tests passed"

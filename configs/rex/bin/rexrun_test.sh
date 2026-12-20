@@ -53,10 +53,73 @@ export PATH="$T/bin:$PATH" REXRUN_HOME="$T/home" REX_LOG="$T/rex.log"
 export REX_MAIN_RUN="$T/home/runs/demo" REX_MAIN_BLOCK=block:main REX_ORCH_BLOCK=block:orch
 : >"$REX_LOG"
 INBOX="$T/home/inbox.md"
-rr() { "$RR" "$@"; }
+
+# A fork server runs rexrun/show-report: python3 starts once with their imports loaded, and each call forks it and
+# runs the script's code as __main__ with this shell's cwd, argv and exported env (a fresh launch costs ~25 ms of
+# interpreter start-up, ~40 times over). The first call below still execs "$RR" itself, so the shebang path is covered.
+cat >"$T/forkserver.py" <<'PY'
+import fcntl, json, os, re, subprocess, sys, time, contextlib, pathlib  # what rexrun/show-report import
+T = sys.argv[1]
+code_of = {}
+with open(f"{T}/req") as req, open(f"{T}/resp", "w") as resp:
+    for _ in req:
+        with open(f"{T}/rq", "rb") as f:
+            parts = [p.decode("utf-8", "surrogateescape") for p in f.read().split(b"\0")[:-1]]
+        cwd, argc = parts[0], int(parts[1])
+        argv, env = parts[2:2 + argc], dict(p.split("=", 1) for p in parts[2 + argc:])
+        if argv[0] not in code_of:  # compiled here, in the parent, so later forks reuse it
+            with open(argv[0]) as f:
+                code_of[argv[0]] = compile(f.read(), argv[0], "exec")
+        pid = os.fork()
+        if pid == 0:
+            rc = 0
+            try:
+                os.chdir(cwd)
+                os.environ.clear()
+                os.environ.update(env)
+                time.tzset()
+                sys.argv = argv
+                sys.stdout = open(f"{T}/o", "w")
+                sys.stderr = open(f"{T}/e", "w")
+                exec(code_of[argv[0]], {"__name__": "__main__", "__file__": argv[0]})
+            except SystemExit as e:
+                if isinstance(e.code, str):
+                    print(e.code, file=sys.stderr)
+                rc = 1 if isinstance(e.code, str) else (e.code or 0)
+            except BaseException:
+                import traceback
+                traceback.print_exc()
+                rc = 1
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(rc)
+        _, status = os.waitpid(pid, 0)
+        resp.write(f"{os.waitstatus_to_exitcode(status)}\n")
+        resp.flush()
+PY
+mkfifo "$T/req" "$T/resp"
+python3 "$T/forkserver.py" "$T" &
+exec 3>"$T/req" 4<"$T/resp"
+# py SCRIPT ARGS...: run SCRIPT in the fork server; same stdout, stderr and exit code as running it directly.
+py() {
+	local n out err code
+	{
+		printf '%s\0' "$PWD" "$#" "$@"
+		for n in $(compgen -e); do printf '%s=%s\0' "$n" "${!n}"; done
+	} >"$T/rq"
+	echo >&3
+	read -r code <&4
+	IFS= read -r -d '' out <"$T/o"
+	IFS= read -r -d '' err <"$T/e"
+	printf '%s' "$out"
+	printf '%s' "$err" >&2
+	return "$code"
+}
+rr() { py "$RR" "$@"; }
+sr() { py "$SR" "$@"; }
 
 # --- status -----------------------------------------------------------------------
-rr status "running · 1/3 done"
+"$RR" status "running · 1/3 done"
 check "status: phase, then a local minute stamp" "1" "$(grep -cE '^running · 1/3 done · [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$' "$REX_MAIN_RUN/status.md")"
 rr status "planning"
 check "status overwrites, one line" "1" "$(wc -l <"$REX_MAIN_RUN/status.md" | tr -d ' ')"
@@ -73,7 +136,7 @@ check "ask says it was already asked" "demo-1 already asked" "$out"
 check "no options, no sidecar" "no" "$([ -e "$T/home/questions/demo-1.json" ] && echo yes || echo no)"
 rr ask 2 "which train?" --ticket NES-1 --title "Wallet pass" --pr 55 --option "release/2.58.0" --option "release/2.57.0" --recommended 0 --multi >/dev/null
 check "sidecar: options, ticket, pr, recommended, multi" "NES-1|55|release/2.57.0|0|True" \
-	"$(python3 -c "import json;d=json.load(open('$T/home/questions/demo-2.json'));print('|'.join(map(str,[d['ticket'],d['pr'],d['options'][1],d['recommended'],d['multiSelect']])))")"
+	"$(printf '%s\n' "import json;d=json.load(open('$T/home/questions/demo-2.json'));print('|'.join(map(str,[d['ticket'],d['pr'],d['options'][1],d['recommended'],d['multiSelect']])))" >"$T/sidecar.py"; py "$T/sidecar.py")"
 # a line a raw `>>` appender wrote between two rexrun calls survives a resolve
 echo "- [ ] other-1 · other · raw appender" >>"$INBOX"
 rr ask 3 "after raw" >/dev/null
@@ -119,14 +182,17 @@ check "prune removes ticked and missing" "no no" "$([ -e "$T/home/questions/ghos
 check "prune keeps an open item's sidecar" "yes" "$([ -e "$T/home/questions/demo-1.json" ] && echo yes || echo no)"
 
 # --- wait ---------------------------------------------------------------------------
-check "wait times out with 124" "124" "$(rr wait --timeout 1 >/dev/null; echo $?)"
+export REXRUN_POLL_SECS=0.005 # poll fast: wait's timeouts below are a few ms
+check "wait times out with 124" "124" "$(rr wait --timeout 0.02 >/dev/null; echo $?)"
 echo "STATUS: done" >"$REX_MAIN_RUN/workers/a.md"
 out=$(rr wait --timeout 5)
 check "wait prints the new file and its first line" "$REX_MAIN_RUN/workers/a.md: STATUS: done" "$out"
-check "wait does not repeat what it reported" "124" "$(rr wait --timeout 1 >/dev/null; echo $?)"
-( sleep 1; echo "STATUS: blocked" >"$REX_MAIN_RUN/workers/a.md" ) &
+check "wait does not repeat what it reported" "124" "$(rr wait --timeout 0.02 >/dev/null; echo $?)"
+# the write usually lands while wait polls; if it lands first, wait still reports it (it compares to what it saw)
+( sleep 0.02; echo "STATUS: blocked" >"$REX_MAIN_RUN/workers/a.md" ) &
+writer=$!
 out=$(rr wait --timeout 8)
-wait
+wait "$writer"
 check "wait wakes on a changed file" "$REX_MAIN_RUN/workers/a.md: STATUS: blocked" "$out"
 echo "STATUS: failed" >"$REX_MAIN_RUN/workers/b.md"   # written between two waits
 check "wait reports a write that landed between calls" "$REX_MAIN_RUN/workers/b.md: STATUS: failed" "$(rr wait --timeout 5)"
@@ -137,7 +203,7 @@ rr send --orch "short note" >/dev/null
 check "short text is sent as is" "send -b block:orch short note" "$(sed -n 1p "$REX_LOG")"
 check "short text is followed by Enter" "send-key -b block:orch enter" "$(sed -n 2p "$REX_LOG")"
 : >"$REX_LOG"
-long=$(python3 -c "print(('word ' * 80).strip())")
+long=$(printf 'word %.0s' {1..80}); long=${long% }
 rr send --orch "$long" >/dev/null
 check "long text becomes a file pointer" "send -b block:orch read $REX_MAIN_RUN/msgs/1.md" "$(sed -n 1p "$REX_LOG")"
 check "the file holds the whole text" "$long" "$(cat "$REX_MAIN_RUN/msgs/1.md")"
@@ -155,16 +221,16 @@ check "send by window label (main's route to an orchestrator)" "send -w ◆ demo
 # --- show-report --------------------------------------------------------------------
 echo '<h1>r</h1>' >"$T/r.html"
 : >"$REX_LOG"
-out=$("$SR" "$T/r.html" --dry-run)
+out=$(sr "$T/r.html" --dry-run)
 check "show-report finds the rexinbox block and splits below it" "session session:a; rexinbox block block:inbox; anchor block:inbox (below)
 would run: rex split -s session:a --split below --focus=false -b block:inbox -- terminal-browser open $T/r.html" "$out"
-out=$(TB_LS="{\"browsers\":[{\"key\":\"k1\",\"pane\":{\"tab\":\"window:w\",\"pane\":\"block:tb\"},\"tabs\":[{\"url\":\"file://$T/r.html\"}]}]}" "$SR" "$T/r.html" --dry-run | tail -1)
+out=$(TB_LS="{\"browsers\":[{\"key\":\"k1\",\"pane\":{\"tab\":\"window:w\",\"pane\":\"block:tb\"},\"tabs\":[{\"url\":\"file://$T/r.html\"}]}]}" sr "$T/r.html" --dry-run | tail -1)
 check "an open browser on the file is reloaded, not duplicated" "would run: terminal-browser action --browser k1 -- reload" "$out"
 : >"$REX_LOG"
-TB_RELOAD_EXIT=1 TB_LS="{\"browsers\":[{\"key\":\"k1\",\"pane\":{\"tab\":\"window:w\",\"pane\":\"block:tb\"},\"tabs\":[{\"url\":\"file://$T/r.html\"}]}]}" "$SR" "$T/r.html" >/dev/null 2>&1
+TB_RELOAD_EXIT=1 TB_LS="{\"browsers\":[{\"key\":\"k1\",\"pane\":{\"tab\":\"window:w\",\"pane\":\"block:tb\"},\"tabs\":[{\"url\":\"file://$T/r.html\"}]}]}" sr "$T/r.html" >/dev/null 2>&1
 check "a failed reload closes that pane and reopens below rexinbox" "block close -s session:a block:tb|split -s session:a --split below --focus=false -b block:inbox -- terminal-browser open $T/r.html" "$(grep -E '^(block close|split)' "$REX_LOG" | paste -sd'|' -)"
-check "a rex split that fails is reported and exits non-zero" "1|boom" "$(REX_FAIL_SPLIT=1 "$SR" "$T/r.html" 2>&1 >/dev/null | grep -o 'boom' | head -1 | sed 's/^/1|/')"
-REX_FAIL_SPLIT=1 "$SR" "$T/r.html" >/dev/null 2>&1; check "show-report exits non-zero when the split fails" "1" "$?"
+check "a rex split that fails is reported and exits non-zero" "1|boom" "$(REX_FAIL_SPLIT=1 sr "$T/r.html" 2>&1 >/dev/null | grep -o 'boom' | head -1 | sed 's/^/1|/')"
+REX_FAIL_SPLIT=1 sr "$T/r.html" >/dev/null 2>&1; check "show-report exits non-zero when the split fails" "1" "$?"
 check "the rexinbox block is never closed or moved" "0" "$(grep -cE '^block (close|move) block:inbox|^move' "$REX_LOG")"
 
 echo

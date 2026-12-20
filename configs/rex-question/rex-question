@@ -7,14 +7,12 @@ usage: rex-question [--session S] [--all] [--main BLOCK]        the picker (a TU
                                                                 number or letter, anything else is free text
 """
 import json
-import locale
 import os
 import re
-import subprocess
 import sys
-import textwrap
-from dataclasses import dataclass, field
 from pathlib import Path
+
+# subprocess, textwrap, locale and curses are imported where they are used: `list` and `answer` stay fast to start.
 
 HOME = Path(os.environ.get("REX_MAIN_DIR") or Path.home() / ".rex-main").expanduser()
 TICKET_RE = re.compile(r"^([A-Z][A-Z0-9]{1,9}-\d{1,6})\b")
@@ -25,19 +23,12 @@ RECOMMEND_RE = re.compile(r"recommend|best guess|\blean\b", re.I)
 MULTI_RE = re.compile(r"\bpick any\b|'(?:all|both)'[^.]*'none'", re.I)
 
 
-@dataclass
-class Item:
-    id: str
-    owner: str
-    text: str
-    ticket: str = ""
-    title: str = ""
-    pr: str = ""
-    ask: str = ""
-    options: list = field(default_factory=list)  # [{"key", "text", "recommended"}]
-    note: str = ""
-    multi: bool = False
-    date: str = ""
+class Item:  # a plain class, not a @dataclass: importing dataclasses costs more than the rest of a `list` run
+    def __init__(self, id, owner, text, ticket="", title="", pr="", ask="", options=None, note="", multi=False, date=""):
+        self.id, self.owner, self.text = id, owner, text
+        self.ticket, self.title, self.pr, self.ask = ticket, title, pr, ask
+        self.options = [] if options is None else options  # [{"key", "text", "recommended"}]
+        self.note, self.multi, self.date = note, multi, date
 
     def as_dict(self):
         return {k: getattr(self, k) for k in ("id", "owner", "ticket", "title", "pr", "ask", "options", "note", "multi", "date")}
@@ -210,6 +201,7 @@ def choice_text(it, choice):
 
 
 def sh(*cmd, timeout=10):
+    import subprocess
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return r.returncode, r.stdout, r.stderr
@@ -370,6 +362,8 @@ def cmd_answer(args):
 
 def tui(args):
     import curses
+    import locale
+    import textwrap
 
     show_all, main_block = arg_flag(args, "--all"), arg_value(args, "--main")
     session = arg_value(args, "--session")
