@@ -13,10 +13,10 @@ Pick the project shape, then copy from its reference repo rather than reinventin
 
 | Shape | Reference repo | Runtime |
 | --- | --- | --- |
-| Product app with accounts, files or payments | `~/dev/trythefit` (branch `feat/cloudflare` until merged) | Next.js on Workers via **vinext** (`cloudflare.config.ts`, `cf`) |
-| API or service with a small UI | `~/dev/tally` | **Hono** on Workers (`wrangler.jsonc`) + a Vite web app |
-| Marketing or company site | `~/dev/sahgoodgroup` | Next.js; prerendered pages, no accounts |
-| Shared lint/format config | `~/dev/oxlint-config-sahgood` (published to npm) | — |
+| Product app with accounts, files or payments | `~/dev/sahgood-sites/trythefit` (branch `feat/cloudflare` until merged) | Next.js on Workers via **vinext** (`cloudflare.config.ts`, `cf`) |
+| API or service with a small UI | `~/dev/sahgood-sites/tally` | **Hono** on Workers (`wrangler.jsonc`) + a Vite web app |
+| Marketing or company site | `~/dev/sahgood-sites/sahgoodgroup` | Next.js; prerendered pages, no accounts |
+| Shared lint/format config | `~/dev/sahgood-sites/oxlint-config-sahgood` (published to npm) | — |
 
 Every shape uses the Tooling, Analytics and Security sections below.
 
@@ -85,7 +85,7 @@ Most checking happens on the developer's machine; GitHub Actions minutes are spe
 | Gate | When | Runs |
 | --- | --- | --- |
 | `.githooks/pre-commit` | every commit | oxfmt `--check` + oxlint on the **staged files only** (NUL-safe paths, so another session's unfinished files never block a commit), then **typecheck, unit tests and build** (owner's rule: local checks gate every commit, rebase and PR — CI no longer runs them). Fails loudly if `bun` is missing. |
-| `bun run prepr` | before opening a PR | everything: format check, lint, knip, typecheck, build, Worker-size gate (≤3 MiB gzip), e2e, and the integration stack up → test → down (trap-guarded) |
+| `bun run prepr` | before opening a PR | `bash scripts/prepr.sh`, the **same file in every repo**: `bun install --frozen-lockfile`, then each of `format:check`, `lint`, `knip`, `typecheck`, `test:unit`, `build`, `test:e2e` the repo defines (missing ones are skipped, so never add a no-op). Repo-specific gates (Worker-size ≤3 MiB gzip, integration stack up → test → down) go inside those scripts, e.g. `build` or `test:e2e`. `test:unit` must not watch |
 | CI `e2e` job | PR + push | **E2E only** (Playwright, plus the billing suite where there is one). No lint, typecheck, unit or build jobs. |
 | CI `deploy` job | push to `main` only | typecheck + unit as a last guard, apply remote D1 migrations, deploy with `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (repo secrets; a **custom API token** scoped to the one account + zone: the "Edit Cloudflare Workers" template plus D1 Edit) and plain vars from repo variables |
 
@@ -211,7 +211,7 @@ as any change to the steps it covers.
 
 ## Analytics: Tally
 
-Tally (`~/dev/tally`, served at `tally.sahgood.com`) is the house analytics, Umami-compatible and privacy-focused (no
+Tally (`~/dev/sahgood-sites/tally`, served at `tally.sahgood.com`) is the house analytics, Umami-compatible and privacy-focused (no
 ad cookies). Every project gets the tracker in the root layout's `<head>`:
 
 ```tsx
