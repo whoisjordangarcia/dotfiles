@@ -50,16 +50,3 @@ jobs:
             }
           }
           exit $failed
-
-  notify:
-    if: ${{ always() && github.event_name == 'push' }}
-    needs: [suites, windows]
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-    steps:
-      - uses: whoisjordangarcia/ci-notify@v1
-        with:
-          webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          needs: ${{ toJSON(needs) }}
-          billing-token: ${{ secrets.BILLING_TOKEN }}
