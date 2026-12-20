@@ -345,10 +345,13 @@ assert_contains "still shows rate pct when resets_at is malformed" "$out" "S ▰
 printf "\n\033[0;35m━━━ Repo Name (leads line 2) ━━━━━━━━━━━━━━━━\033[0m\n"
 
 # The repo name moved from line 1 to the head of line 2, before the branch.
-# Pin cwd to the repo root (derived from this file's location, not $(pwd)) so
-# the suite passes from any directory.
-REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
+# Render against a fixture repo on a named branch, not this checkout: line 2 only appears on a branch, and CI checks
+# a PR out as a detached merge commit (and a worktree checkout names the main repo, not its folder).
+REPO_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/statusline-repo.XXXXXX")
+(cd "$REPO_ROOT" && git init -q -b feat/repo-name && echo a >f && git add f \
+  && git -c user.email=t@t -c user.name=t commit -q -m init) >/dev/null
 REPO_BASE=$(basename "$REPO_ROOT")
+rm -rf /tmp/claude-statusline-git-cache /tmp/claude-statusline-pr-cache
 INPUT_REPO='{"model":{"display_name":"Claude Opus 4.6"},"cost":{"total_cost_usd":0.75,"total_duration_ms":180000},"session_id":"test-repo","cwd":"'"$REPO_ROOT"'","context_window":{"context_window_size":200000,"used_percentage":20}}'
 out=$(run_statusline_plain "$INPUT_REPO")
 out_line1=$(echo "$out" | head -1)
@@ -358,6 +361,7 @@ assert_contains "line 1 still leads with cost" "$out_line1" '$0.75'
 assert_contains "repo name leads line 2, before the branch" "$out_line2" "${REPO_BASE} • "
 [[ "$out_line2" == "$REPO_BASE"* ]] && passed=$((passed + 1)) && printf "  \033[0;32m✓\033[0m repo name is the first segment of line 2\n" \
   || { failed=$((failed + 1)); errors+="  FAIL: repo name is the first segment of line 2\n"; printf "  \033[0;31m✗\033[0m repo name is the first segment of line 2\n"; }
+rm -rf "$REPO_ROOT"
 
 printf "\n\033[0;35m━━━ Reasoning Effort ━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
 

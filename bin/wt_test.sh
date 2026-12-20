@@ -9,7 +9,8 @@ set -uo pipefail
 
 DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SUT="$DIR/wt"
-TMP=$(mktemp -d)
+# -P: macOS mktemp gives /var/..., git reports the resolved /private/var/...
+TMP=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$TMP"' EXIT
 pass=0 fail=0
 
