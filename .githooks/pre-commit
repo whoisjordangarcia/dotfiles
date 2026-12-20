@@ -1,8 +1,13 @@
 #!/bin/bash
-# Every suite before each commit, as CI runs them. Enabled per clone by
+# The suites that cover the staged files (script/test.sh --staged picks them; shared plumbing runs all).
+# CI runs every suite on the PR. Enabled per clone by
 # script/git/setup.sh (core.hooksPath=.githooks).
 # git exports GIT_DIR, GIT_INDEX_FILE etc. to hooks; tests that build scratch
 # repos would otherwise run their git commands against this repo's index.
 root=$(git rev-parse --show-toplevel) || exit 1
+# The staged list is read before the unset: `commit -a` / `commit <paths>` stage into a temporary index
+# that only GIT_INDEX_FILE names.
+DOT_TEST_CHANGED=$(git diff --cached --name-only) || exit 1
+export DOT_TEST_CHANGED
 unset $(git rev-parse --local-env-vars)
-exec "$root/bin/dot" test
+exec "$root/bin/dot" test --staged
