@@ -135,7 +135,8 @@ queue "other bio patterns stay "$GATED" in auto mode" "$GATED" gate 'op read op:
 # --- answer every queued job in one python3, then check in order ---------------
 
 ACTUAL=()
-while IFS= read -r -d '' a; do ACTUAL+=("$a"); done < <(HOOK_DIR="$HERE" python3 -I - "${Q[@]}" <<'PY'
+# Written to a file first: bash 3.2 (macOS) cannot parse a heredoc inside <( ).
+cat >"$TMP/gate_batch.py" <<'PY'
 import contextlib, fnmatch, importlib.util, io, json, os, re, subprocess, sys
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -192,7 +193,7 @@ for i in range(0, len(args), 4):
     sys.stdout.write(answer(*args[i : i + 4]) + "\0")
     sys.stdout.flush()
 PY
-)
+while IFS= read -r -d '' a; do ACTUAL+=("$a"); done < <(HOOK_DIR="$HERE" python3 -I "$TMP/gate_batch.py" "${Q[@]}")
 
 for i in "${!NAMES[@]}"; do
 	check "${NAMES[i]}" "${EXPECTED[i]}" "${ACTUAL[i]-<no answer: the batch helper failed>}"

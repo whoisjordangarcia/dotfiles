@@ -61,9 +61,20 @@ while IFS= read -r t; do
 	[[ -z "$filter" || "$t" == *"$filter"* ]] && suites+=("$t")
 done < <(git ls-files '*_test.sh')
 
+if [[ ${#suites[@]} -eq 0 ]]; then
+	fail "no suite matches '$filter'"
+	exit 1
+fi
+
+# At most $jobs at once: when full, wait for the oldest (wait -n needs bash 4.3; macOS ships 3.2).
+pids=()
 for i in "${!suites[@]}"; do
-	while (($(jobs -rp | wc -l) >= jobs)); do wait -n; done
+	if [[ ${#pids[@]} -ge $jobs ]]; then
+		wait "${pids[0]}"
+		pids=("${pids[@]:1}")
+	fi
 	run_one "${suites[$i]}" "$results/$i" &
+	pids+=($!)
 done
 wait
 

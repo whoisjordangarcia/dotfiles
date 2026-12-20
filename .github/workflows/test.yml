@@ -35,6 +35,10 @@ jobs:
         with:
           node-version: 24
       - name: Run every suite
+        # Hosted runners are 2-5x slower than a dev machine (and run the statusline on node, not bun), so
+        # the 1 s per-suite budget is enforced by the pre-commit hook locally; CI only catches gross stalls.
+        env:
+          DOT_TEST_BUDGET_MS: "10000"
         run: bash script/test.sh
 
   windows:

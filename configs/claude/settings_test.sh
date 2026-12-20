@@ -93,13 +93,8 @@ assert() { CASES+=(assert "$1" "$2" "$3" "${4:-}"); }
 check_schema() { CASES+=(schema "$1" "$2" "" ""); }
 run_cases() {
 	local line before=$((pass + fail))
-	while IFS= read -r line; do
-		echo "$line"
-		case "$line" in
-		"  ✓ "*) pass=$((pass + 1)) ;;
-		"  ✗ "*) fail=$((fail + 1)) ;;
-		esac
-	done < <(python3 -I - "$CHECK" "$TMP" "${CASES[@]}" <<'PY'
+	# Written to a file first: bash 3.2 (macOS) cannot parse a heredoc inside <( ).
+	cat >"$TMP/settings_batch.py" <<'PY'
 import contextlib, importlib.util, io, json, sys
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -144,7 +139,13 @@ for i in range(0, len(args), 5):
         for line in out.split("\n"):
             print(f"      {line}")
 PY
-	)
+	while IFS= read -r line; do
+		echo "$line"
+		case "$line" in
+		"  ✓ "*) pass=$((pass + 1)) ;;
+		"  ✗ "*) fail=$((fail + 1)) ;;
+		esac
+	done < <(python3 -I "$TMP/settings_batch.py" "$CHECK" "$TMP" "${CASES[@]}")
 	# a helper that died early must not read as a short, all-green run
 	if (( pass + fail - before != ${#CASES[@]} / 5 )); then
 		echo "  ✗ only $((pass + fail - before)) of $((${#CASES[@]} / 5)) checks reported a result"
