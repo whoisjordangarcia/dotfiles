@@ -294,6 +294,8 @@ declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the de
   on `prefers-reduced-motion`. A site with no server logic can be a static export on Workers static assets instead
   of a full vinext Worker (cheaper, nothing to secure); move to vinext once it needs server code.
 - Contact forms: Turnstile plus an edge rate limit, and a server-side endpoint, never a secret in `NEXT_PUBLIC_*`.
+- Every site names its operator: the footer reads "<Product> is operated by SAH GOOD GROUP LLC" next to the
+  copyright (the legal entity in the privacy policy and terms), and signed-in app shells carry the same line.
 - `typecheck` runs `tsc` over every tsconfig project in the repo (root, `web/`, `tests/e2e`), not only the root.
 - Tests: `bun test` for logic; vitest + happy-dom is acceptable for React component tests.
 
