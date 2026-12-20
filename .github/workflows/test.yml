@@ -1,20 +1,31 @@
 name: test
 
+# PRs only: main gets direct commits all day, and a run per push would burn minutes for nothing.
+# The "main: PR checks" ruleset requires these jobs before a PR can merge (admins bypass for direct pushes).
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A new push to the same PR cancels the run it supersedes.
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   suites:
+    # Stable check names (suites (linux) / suites (macos)): the ruleset requires them by name.
+    name: suites (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - name: linux
+            os: ubuntu-24.04 # not ubuntu-latest (26.04 breaks Playwright browser installs)
+          - name: macos
+            os: macos-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
