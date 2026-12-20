@@ -348,7 +348,9 @@ printf "\n\033[0;35m━━━ Repo Name (leads line 2) ━━━━━━━━�
 # Pin cwd to the repo root (derived from this file's location, not $(pwd)) so
 # the suite passes from any directory.
 REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
-REPO_BASE=$(basename "$REPO_ROOT")
+# Inside a worktree the statusline names the main repo (its git common dir), not the worktree folder.
+REPO_COMMON=$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+case "$REPO_COMMON" in */.git) REPO_BASE=$(basename "${REPO_COMMON%/.git}") ;; *) REPO_BASE=$(basename "$REPO_ROOT") ;; esac
 INPUT_REPO='{"model":{"display_name":"Claude Opus 4.6"},"cost":{"total_cost_usd":0.75,"total_duration_ms":180000},"session_id":"test-repo","cwd":"'"$REPO_ROOT"'","context_window":{"context_window_size":200000,"used_percentage":20}}'
 out=$(run_statusline_plain "$INPUT_REPO")
 out_line1=$(echo "$out" | head -1)
