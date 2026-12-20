@@ -36,6 +36,14 @@ jobs:
         with:
           node-version: 24
       - uses: oven-sh/setup-bun@v2
+      # Fail loudly if the statusline would not run on bun (it would fall back to node: slower, and not
+      # what CI is meant to exercise). statusline.sh takes ~/.bun/bin/bun or the first bun on PATH.
+      - name: Statusline runs on bun
+        run: |
+          bun_path=$(command -v bun || true)
+          [ -x "$HOME/.bun/bin/bun" ] && bun_path="$HOME/.bun/bin/bun"
+          test -n "$bun_path" || { echo "::error::no bun for the statusline"; exit 1; }
+          echo "statusline runtime: $bun_path ($("$bun_path" --version))"
       - name: Run every suite
         # Hosted runners are 2-5x slower than a dev machine, so
         # the 1 s per-suite budget is enforced by the pre-commit hook locally; CI only catches gross stalls.
