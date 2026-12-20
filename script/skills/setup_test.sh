@@ -71,6 +71,17 @@ for farm in "${FARMS[@]}"; do
 done
 echo "✓ third-party agent-browser is removed on work, kept on personal"
 
+mkdir -p "$TEST_HOME/.agents/skills/agent-browser" "$TEST_HOME/.config/dotfiles"
+echo "# ab" >"$TEST_HOME/.agents/skills/agent-browser/SKILL.md"
+printf '# not on this box\nagent-browser  # comment\n../escape\n' >"$TEST_HOME/.config/dotfiles/skip-skills"
+run_setup personal
+[ -e "$TEST_HOME/.agents/skills/agent-browser" ] && fail "skip-skills entry kept in the global root"
+for farm in "${FARMS[@]}"; do
+	[ -L "$TEST_HOME/$farm/agent-browser" ] && fail "$farm/agent-browser still linked despite skip-skills"
+done
+rm "$TEST_HOME/.config/dotfiles/skip-skills"
+echo "✓ ~/.config/dotfiles/skip-skills removes a skill on this machine only"
+
 [ -f "$TEST_HOME/.claude/skills/hand-installed/SKILL.md" ] || fail "hand-installed real skill dir was deleted"
 [ -L "$TEST_HOME/.cursor/skills/external-example" ] || fail "external link was deleted"
 [ -L "$TEST_HOME/.cursor/skills/gone" ] && fail "dangling link survived"
@@ -104,4 +115,4 @@ fi
 [ -d "$TEST_HOME/.claude/skills" ] && fail "setup.sh linked farms before refusing"
 echo "✓ refuses to sync when ~/.agents resolves inside the repo"
 
-echo "All 8 tests passed"
+echo "All 9 tests passed"

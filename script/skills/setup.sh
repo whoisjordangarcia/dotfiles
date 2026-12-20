@@ -82,6 +82,19 @@ if [ "$DOT_ENV" = work ]; then
 	rm -rf "${GLOBAL:?}/agent-browser"
 fi
 
+# Per-machine opt-out: skill names in ~/.config/dotfiles/skip-skills (one per line, # comments) stay in the
+# dotfiles but are removed from this machine, the same way. Outside the repo, and not in .dotconfig, which bin/dot
+# rewrites with a fixed set of keys.
+SKIP_FILE="$HOME/.config/dotfiles/skip-skills"
+if [ -f "$SKIP_FILE" ]; then
+	while IFS= read -r name || [ -n "$name" ]; do
+		name=${name%%#*}
+		name=$(printf '%s' "$name" | tr -d '[:space:]')
+		case "$name" in "" | */* | . | ..) continue ;; esac
+		rm -rf "${GLOBAL:?}/$name"
+	done <"$SKIP_FILE"
+fi
+
 # 3. every skill in the global root, linked into the other three farms — except nest-*: the global root holds those
 # for OpenCode only, and Claude Code gets them as plugins from the nest-genomics-skills marketplace
 linked=0 farms_made=0
