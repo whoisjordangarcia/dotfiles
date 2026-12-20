@@ -47,9 +47,34 @@ Every shape uses the Tooling, Analytics and Security sections below.
 Never add ESLint, Prettier, husky or lefthook. The only config package is **`oxlint-config-sahgood`** (the owner's own;
 `npm view oxlint-config-sahgood`).
 
+## Dependencies: essentials only, copy the rest
+
+Every package is code you trust to run on your machine, in CI and in production. **Install a library only if it is
+essential; otherwise copy the function you need into the project.**
+
+A library is **essential** when at least one of these holds:
+- It is the framework or runtime (Next.js, React, vinext, Vite, Hono, Drizzle, the Cloudflare plugins).
+- It is **security-critical** and maintained by people whose job is that domain: auth (Better Auth), payments
+  (Stripe), request signing/crypto (`aws4fetch`), webhook verification. Never hand-copy these: you'd stop getting
+  their security fixes.
+- Replacing it would mean owning a large or subtle body of code (an ORM, a charting or animation engine, a rich-text
+  editor).
+
+Everything else gets **copied in** instead of installed: class-name joiners (`clsx`-style, ~15 lines), the handful of
+icons actually used (SVG components, not an icon package), small hooks, debounce/throttle, slugify, date formatting
+(use `Intl`), tiny validators, one-off helpers.
+
+When you copy:
+- Put it in `lib/` (or `components/icons.tsx` for icons), typed, with only the parts you use.
+- Keep a one-line attribution comment with the source and license (MIT/ISC/Apache need the notice).
+- Add a unit test for the behaviour you rely on.
+
+Before every `bun add`, ask: is this essential by the rules above? If not, copy it. Run `knip` to delete anything
+unused, and re-check the list when a dependency's use shrinks to a few functions.
+
 **Supply chain** (`bunfig.toml`): `[install] minimumReleaseAge = 259200` (3 days) and
-`minimumReleaseAgeExcludes = ["oxlint-config-sahgood"]`. Keep `trustedDependencies` empty or minimal. Before adding a
-dependency, check whether a few lines of code would do; delete anything knip reports unused.
+`minimumReleaseAgeExcludes = ["oxlint-config-sahgood"]`. Keep `trustedDependencies` empty or minimal; Bun blocks
+install scripts by default, so leave that on.
 
 ## Gates: local first, CI minimal
 
