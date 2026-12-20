@@ -87,7 +87,7 @@ Most checking happens on the developer's machine; GitHub Actions minutes are spe
 | CI `check` job | PR + push to `main` | install `--frozen-lockfile`, typecheck, unit, build, Worker size. Nothing else. |
 | CI `deploy` job | push to `main` only | `needs: check`, then the deploy preflight and deploy with `CLOUDFLARE_API_TOKEN` (repo secret) and plain vars from repo variables |
 
-Install the hook with `"prepare": "git config core.hooksPath .githooks || true"` (runs on `bun install`). No husky,
+Install the hook per worktree, never in the shared config (a plain `git config core.hooksPath` in one worktree rewires every worktree of the repo): `"prepare": "git config extensions.worktreeConfig true && git config --worktree core.hooksPath .githooks || true"` (runs on `bun install`). No husky,
 lefthook or lint-staged.
 
 **GitHub Actions usage** (minutes are the cost to watch):
@@ -176,7 +176,7 @@ declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the de
 1. Copy, per shape:
    - **Every shape**, from TryTheFit: `.oxlintrc.json` (then pick the base), `oxfmt.config.ts`, `bunfig.toml`,
      `knip.json`, `.githooks/`, `scripts/{prepr,deploy-preflight,worker-size}.sh`, `.nvmrc`, `utils/safe-redirect.ts`,
-     the `"packageManager"`, `"prepare"` and script entries in `package.json`.
+     the `"packageManager"`, `"prepare"` (per-worktree form) and script entries in `package.json`.
    - **Product app**, also from TryTheFit: `cloudflare.config.ts`, `vite.config.ts`, `next.config.mjs`,
      `lib/{db,auth,session,password,email,email-templates,storage,site-lock,security-headers}`, `scripts/test-stack.sh`.
    - **API/service**, from Tally: `wrangler.jsonc`, `src/worker` layout, `web/` (Vite) and its build/deploy scripts;
