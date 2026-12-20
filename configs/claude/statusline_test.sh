@@ -164,8 +164,7 @@ t_session_name_not_rendered() {
 
   # Neither `/rename`'s .session_name nor ZMX_SESSION render anywhere — the
   # segment was dropped to keep line 2 short.
-  run_zmx() { echo "$2" | env -u CLAUDE_EFFORT -u TMUX TERM_PROGRAM=ghostty \
-    ZMX_SESSION="$1" bash "$STATUSLINE" 2>/dev/null | strip_ansi; }
+  run_zmx() { (unset CLAUDE_EFFORT TMUX; export TERM_PROGRAM=ghostty ZMX_SESSION="$1"; sl_exec "$2") | strip_ansi; }
 
   out=$(run_zmx "kyoto" "$INPUT_FULL")
   assert_not_contains "zmx session name is not rendered" "$out" "kyoto"
@@ -266,7 +265,7 @@ t_reasoning_effort() {
   done
 
   # $CLAUDE_EFFORT env var fallback when the JSON carries no effort field
-  out=$(echo "$INPUT_FULL" | env CLAUDE_EFFORT=low bash "$STATUSLINE" 2>/dev/null | strip_ansi)
+  out=$(export CLAUDE_EFFORT=low; sl_exec "$INPUT_FULL" | strip_ansi)
   assert_contains "falls back to CLAUDE_EFFORT env var" "$out" "(l)"
 
   # INPUT_FULL carries no effort field/env → no effort level word appears
@@ -301,8 +300,10 @@ t_theme_adaptivity_terminal_palette_only() {
   done
 
   # Same input under a light-reporting terminal must render identically — there
-  # is no palette branch left to diverge.
-  out_light=$(echo "$INPUT_BG" | COLORFGBG="0;15" bash "$STATUSLINE" 2>/dev/null)
+  # is no palette branch left to diverge. Both run statusline.sh itself, this one under node when there is one
+  # (node is the fallback on a box without bun, and resolves only .ts-suffixed imports): the suite's one render
+  # through node, which must match bun's byte for byte. A node too old for .ts fails over to bun.
+  out_light=$(echo "$INPUT_BG" | STATUSLINE_RUNTIME=$(command -v node || true) COLORFGBG="0;15" bash "$STATUSLINE" 2>/dev/null)
   assert_contains "light and dark backgrounds render identically" \
     "$([ "$out" = "$out_light" ] && echo same || echo differ)" "same"
 }

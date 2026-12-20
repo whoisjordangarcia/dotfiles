@@ -41,7 +41,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 # carrying rate limits to $XDG_CACHE_HOME/ai-stats, which ai-stats and the sketchybar widget read as the real plan
 # limits; the fixtures' 85%/88% must not land there, and sections running side by side must not see each other's.
 SL_TMP=$(mktemp -d "${TMPDIR:-/tmp}/statusline-test.XXXXXX")
-trap 'rm -rf "$SL_TMP"' EXIT
+trap 'sl_batch_stop; rm -rf "$SL_TMP"' EXIT
 export STATUSLINE_TMPDIR="$SL_TMP/tmp" XDG_CACHE_HOME="$SL_TMP/cache"
 
 # No network: a fixture repo with no cached PR makes the statusline run `gh pr view` in-line, which goes to
@@ -82,6 +82,71 @@ strip_ansi() {
   printf '%s' "$s"
 }
 
+# ─── Batch rendering ────────────────────────────────────────────────
+# Starting bun (or node) is about half a render, so the suite starts it once: run_sections starts
+# `statusline.ts --batch` reading requests from the fifo on fd 9, and each section reads its replies from its
+# own fifo on fd 8. A render still happens when the helper is called, in the environment the helper sees
+# (every exported variable is sent with the payload) and against the files as they are at that moment.
+# A render that fails or times out in batch mode, or any render when batching is off, runs statusline.sh
+# itself. STATUSLINE_TEST_BATCH=0 turns batching off; a swapped-in $STATUSLINE always runs as it is.
+SL_BATCH="" sl_batch_pid="" sl_req="" sl_names="" sl_timeout=20
+
+# One render through the batch process: prints what `bash "$STATUSLINE" <<<"$1"` would; 1 when it can't.
+sl_batch_render() {
+  local out n tries=0
+  [ -n "$SL_BATCH" ] || return 1
+  # Builtins only: compgen -e names the exported variables (the ones a child would get).
+  compgen -e >"$sl_names" || return 1
+  {
+    printf '%s\n\0' "$1"
+    while IFS= read -r n; do
+      [ -n "${!n+x}" ] && printf '%s=%s\0' "$n" "${!n}"
+    done <"$sl_names"
+  } >"$sl_req"
+  printf '%s\t%s\n' "$sl_req" "$sl_reply" >&9 || return 1
+  # Read in 1 s slices so a batch process that died is noticed at once (kill -0 is a builtin).
+  until IFS= read -r -d '' -t 1 out <&8; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge "$sl_timeout" ] || ! kill -0 "$sl_batch_pid" 2>/dev/null; then return 1; fi
+  done
+  [ "${out:0:1}" = 0 ] || return 1
+  printf '%s\n' "${out:1}"
+}
+
+# What `bash "$STATUSLINE" <<<"$1" 2>/dev/null` prints, in the current environment; batched when it can be.
+sl_exec() {
+  sl_batch_render "$1" || bash "$STATUSLINE" <<<"$1" 2>/dev/null
+}
+
+sl_batch_start() {
+  local ts="$SCRIPT_DIR/plugins/statusline-mod/cli/statusline.ts" run="" r i fifos=()
+  [ "${STATUSLINE_TEST_BATCH:-1}" = 1 ] || return 0
+  [ "$STATUSLINE" = "$SCRIPT_DIR/plugins/statusline-mod/cli/statusline.sh" ] || return 0
+  # The runtime statusline.sh would pick first.
+  for r in "$HOME/.bun/bin/bun" /opt/homebrew/bin/node "$(command -v node || true)"; do
+    if [ -x "$r" ]; then run=$r; break; fi
+  done
+  [ -n "$run" ] || return 0
+  for i in "${!SECTIONS[@]}"; do fifos+=("$SL_TMP/r$i"); done
+  mkfifo "$SL_TMP/ctl" "$SL_TMP/rmain" "${fifos[@]}" || return 0
+  "$run" "$ts" --batch <"$SL_TMP/ctl" >/dev/null 2>&1 &
+  sl_batch_pid=$!
+  exec 9>"$SL_TMP/ctl" 8<>"$SL_TMP/rmain"
+  SL_BATCH=1 sl_req="$SL_TMP/req" sl_names="$SL_TMP/names" sl_reply="$SL_TMP/rmain"
+  # A runtime that can't run statusline.ts (node < 22.18) fails this, and every render runs statusline.sh.
+  # In a subshell: a write to a fifo whose reader died raises SIGPIPE.
+  if ! (sl_timeout=5 sl_batch_render '{}' >/dev/null); then
+    sl_batch_stop
+  fi
+}
+
+sl_batch_stop() {
+  [ -n "$SL_BATCH" ] || return 0
+  SL_BATCH=""
+  kill "$sl_batch_pid" 2>/dev/null || true
+  exec 9>&- 8>&-
+}
+
 run_statusline() {
   # -u CLAUDE_EFFORT: the suite itself may run inside a Claude Code session
   # where that var is set; fixtures must control effort explicitly.
@@ -91,13 +156,13 @@ run_statusline() {
   # detached/agent contexts and would silently disable links).
   # -u SSH_CONNECTION: the suite may itself run over SSH; the host indicator
   # has its own section below and must not leak into every other assertion.
-  (unset CLAUDE_EFFORT TMUX SSH_CONNECTION; TERM_PROGRAM=ghostty exec bash "$STATUSLINE" <<<"$1" 2>/dev/null)
+  (unset CLAUDE_EFFORT TMUX SSH_CONNECTION; export TERM_PROGRAM=ghostty; sl_exec "$1")
 }
 
 # Captured, then stripped in this shell: a pipe would cost two more processes per render.
 run_statusline_plain() {
   local raw
-  raw=$(unset CLAUDE_EFFORT TMUX SSH_CONNECTION; TERM_PROGRAM=ghostty exec bash "$STATUSLINE" <<<"$1" 2>/dev/null)
+  raw=$(unset CLAUDE_EFFORT TMUX SSH_CONNECTION; export TERM_PROGRAM=ghostty; sl_exec "$1")
   strip_ansi <<<"$raw"
 }
 
@@ -198,19 +263,27 @@ INPUT_EMPTY='{}'
 SECTIONS=()
 section() { SECTIONS+=("$1"); }
 run_sections() {
-  local i fn dir p f text
+  local i fn dir p f text pids=()
+  sl_batch_start
   for i in "${!SECTIONS[@]}"; do
     fn=${SECTIONS[i]} dir="$SL_TMP/s$i"
     (
       mkdir "$dir"
       export STATUSLINE_TMPDIR="$dir/tmp" XDG_CACHE_HOME="$dir/cache"
+      if [ -n "$SL_BATCH" ]; then
+        exec 8<>"$SL_TMP/r$i"
+        sl_req="$dir/req" sl_names="$dir/names" sl_reply="$SL_TMP/r$i"
+      fi
       passed=0 failed=0 errors=""
       "$fn" >"$dir/out" 2>&1
       printf '%s %s\n' "$passed" "$failed" >"$dir/counts"
       printf '%s' "$errors" >"$dir/errors"
     ) &
+    pids+=($!)
   done
-  wait
+  # Not a bare wait: that would wait for the batch process too, which runs until sl_batch_stop.
+  wait "${pids[@]}" || true
+  sl_batch_stop
   for i in "${!SECTIONS[@]}"; do
     dir="$SL_TMP/s$i"
     # read, not cat or $(<…): builtins, no process per section.
