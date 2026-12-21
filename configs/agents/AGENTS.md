@@ -16,6 +16,13 @@ Project rules belong in that project's `AGENTS.md` — not here.
 - Its dotfiles profile is `DOT_SYSTEM` in `~/dev/dotfiles/.dotconfig`. Machine facts — hardware, display, clipboard,
   browser/CDP, VMs, MCP Code Mode — are in `~/dev/dotfiles/configs/agents/machines/<DOT_SYSTEM>.md`; read it when a
   task touches one of those, not before. No file for the profile means nothing machine-specific is recorded.
+- **The agent is headless** — no display or browser to open UI for the user. To preview HTML artifacts, serve the
+  folder over HTTP bound to `0.0.0.0` and give the user the LAN/Tailscale URL; never try to launch a local GUI/browser
+  window for them.
+- **Browser work uses the `browse` MCP tools** (paired with the persistent Chromium on atelier, the real browser
+  elsewhere). Never use `agent-browser` or launch a separate Chrome/profile for agents — it is uninstalled; its
+  per-session daemons were what leaked memory. Reuse one tab (give it a short id) instead of opening several, and
+  close tabs you open when done. Browse auto-closes untouched agent tabs after 10 minutes.
 
 ## JS/TS lint + format
 

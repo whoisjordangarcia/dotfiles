@@ -13,17 +13,13 @@ finding, creating and committing notes. Why: `~/dev/notes/10 - Meta/Vault Toolin
 
 ## Browsing
 
-- **Public pages, no login** → `agent-browser-lp <cmd>`: same commands as agent-browser on the Lightpanda engine
-  (`~/.local/bin/lightpanda`), headless, ~0.4s opens. It is a wrapper in `~/dev/dotfiles/bin` because the default
-  agent-browser config is headed + profile, which Lightpanda rejects. No profiles or logins.
-- **Logged-in sessions** (Marketplace, shopping) → drive the real **Brave** over CDP, non-headless. The "Agent
-  Browser" Chrome profile does not exist on this Mac. Brave has no CDP port by default: quit it with
-  `osascript -e 'quit app "Brave Browser"'`, relaunch with `--remote-debugging-port=9222 --restore-last-session`,
-  confirm with `curl -s http://127.0.0.1:9222/json/version`, then `agent-browser --cdp 9222 ...`. Open work in a **new
-  tab** (`tab new <url>`) so existing tabs survive; read pages with `snapshot -i` or `eval`, skip screenshots.
-- "Chrome profile 'Agent Browser' not found" even with `--cdp` is a stale daemon: `agent-browser close --all`, kill the
-  pid in `~/.agent-browser/default.pid`, remove `~/.agent-browser/default.{sock,pid}`, retry.
-- A normal Brave quit + reopen closes the debug port again.
+- **Use the `browse` MCP tools** (the browser extension paired with my real browser). They open background agent tabs
+  that close after 10 idle minutes — reuse one tab and close tabs you open (`browse tabs close --tab <id>`); don't
+  leave tabs open or launch extra browser instances.
+- Public pages with no login can go through browse too. `agent-browser` and `agent-browser-lp` are retired and not
+  installed.
+- If browse says no browser is connected, open the browser with the browse extension (or check `browse pair --list`)
+  and retry. Don't fall back to relaunching Brave with a CDP port.
 
 ## Tasks (Things 3)
 

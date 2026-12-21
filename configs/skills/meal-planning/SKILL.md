@@ -180,16 +180,17 @@ replacement for showing it first.
 
 > [!warning] Precondition: a logged-in browser session. There is no way around this.
 > A cart lives behind the user's account, so a fresh headless browser is useless — it has no
-> session, no delivery address, and no store selected. You must drive **the user's real browser
-> profile**, which means:
+> session, no delivery address, and no store selected. Use the **`browse` MCP** (the user's real
+> browser, signed in as them), not `agent-browser`:
 >
-> 1. Check what's actually available before promising anything — is there a browser-automation
->    tool, and can it attach to a real profile rather than launching a clean one?
-> 2. **Attaching usually requires relaunching the browser with a remote-debugging port**, which
->    closes their tabs. **Ask before doing it.** Browsers also tighten this between releases, so a
->    recipe that worked last month may fail today — verify, don't assume.
-> 3. If none of that is available, **say so plainly and hand over the list instead.** A grocery
->    list the user pastes in themselves is a fine outcome; a half-filled cart is not.
+> 1. Check the browse MCP is connected (`browse status` — extension connected, browser connected).
+>    If the store is signed out, call `handoff` in the tab for the user to log in — never enter
+>    credentials or create accounts yourself.
+> 2. Use **one** browse tab for the store, confirm the delivery address and store are selected,
+>    and close the tab when done (browse auto-closes untouched agent tabs after 10 minutes).
+> 3. If browse isn't available or the store needs a step you can't complete, **say so plainly and
+>    hand over the list instead.** A grocery list the user pastes in themselves is a fine outcome;
+>    a half-filled cart is not.
 
 **Order of operations — the list is approved before anything is added:**
 
@@ -300,8 +301,9 @@ including WordPress blogs (it walks the Yoast `@graph` wrapper) and sites that g
 
 > [!warning] Two failure modes, both loud by design
 > - **Bot-blocked (HTTP 403).** Several large publishers reject a plain `curl` regardless of
->   user-agent. The URL is reported as failed — **don't quietly drop it.** Fetch it through a
->   browser tool, or ask the user to paste the ingredients.
+>   user-agent. The URL is reported as failed — **don't quietly drop it.** Fetch it through the
+>   `browse` MCP (open the URL in a browse tab and read/snapshot it), or ask the user to paste the
+>   ingredients.
 > - **No JSON-LD at all.** Some blogs publish recipes as prose. The script errors rather than
 >   guessing; **a hallucinated ingredient list is worse than no row.** Add it by hand.
 >
