@@ -2,6 +2,9 @@
 # The statusLine command (linked as ~/.claude/statusline.sh). Every process started here is paid on
 # every refresh, so only builtins run before the renderer.
 IFS= read -r -d '' input
+# Machines running the ops dashboard (~/ops-data) keep the latest payload: its rate_limits are the plan's
+# 5-hour / 7-day usage. printf and the redirect are builtins, so this adds no process to the refresh.
+[ -d "$HOME/ops-data" ] && printf '%s' "$input" >"$HOME/ops-data/claude-statusline.json" 2>/dev/null
 # Find statusline.ts with builtins: beside this file (run directly, or from a clone anywhere — CI), then the
 # standard checkout (the live path: this file is reached through the ~/.claude/statusline.sh symlink).
 # Only a clone somewhere else pays for a readlink.
