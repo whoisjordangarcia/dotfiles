@@ -305,6 +305,186 @@
           }
         }
       }
+    },
+    "llmproxy": {
+      "name": "LLM Gateway (llm.baese.casa)",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": {
+        "baseURL": "https://llm.baese.casa/v1",
+        "apiKey": "{env:LLM_GATEWAY_TOKEN}"
+      },
+      "models": {
+        "claude-opus-5-5": {
+          "modelID": "claude-opus-5-5",
+          "name": "Claude Opus 5.5 (LLM Gateway)",
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          },
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "claude-fable-5-2": {
+          "modelID": "claude-fable-5-2",
+          "name": "Claude Fable 5.2 (LLM Gateway)",
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          },
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "claude-sonnet-5-5": {
+          "modelID": "claude-sonnet-5-5",
+          "name": "Claude Sonnet 5.5 (LLM Gateway)",
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          },
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "claude-haiku-5-5": {
+          "modelID": "claude-haiku-5-5",
+          "name": "Claude Haiku 5.5 (LLM Gateway)",
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          },
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "glm-5.3": {
+          "modelID": "glm-5.3",
+          "name": "OpenCode Go \u00b7 glm-5.3",
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          }
+        },
+        "deepseek-v4.1-flash": {
+          "modelID": "deepseek-v4.1-flash",
+          "name": "OpenCode Go \u00b7 deepseek-v4.1-flash",
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          }
+        },
+        "hy4-flash": {
+          "modelID": "hy4-flash",
+          "name": "OpenCode Go \u00b7 hy4-flash",
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          }
+        },
+        "mimo-v2.6-pro": {
+          "modelID": "mimo-v2.6-pro",
+          "name": "OpenCode Go \u00b7 mimo-v2.6-pro",
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          }
+        },
+        "muse-ember-1.1": {
+          "modelID": "muse-ember-1.1",
+          "name": "OpenCode Go \u00b7 muse-ember-1.1",
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          }
+        },
+        "minimax-m3.1-flash": {
+          "modelID": "minimax-m3.1-flash",
+          "name": "OpenCode Go \u00b7 minimax-m3.1-flash",
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 200000,
+            "output": 64000
+          }
+        }
+      }
     }
   },
   "mcp": {
@@ -425,8 +605,12 @@
           "GRAFANA_URL": "http://127.0.0.1:3300",
           "GRAFANA_SERVICE_ACCOUNT_TOKEN": "{env:GRAFANA_MCP_TOKEN}"
         }
+      },
+      "mobbin": {
+        "type": "remote",
+        "url": "https://api.mobbin.com/mcp"
       }
     }
   },
-  "model": "claude-agent/opus"
+  "model": "llmproxy/claude-opus-5-5"
 }
