@@ -158,8 +158,16 @@ the production vars, then deploy. `main` CI queues instead of cancelling so a de
 there (`ui-kit` and legacy Next sites) with `VERCEL_TOKEN`; **Netlify** only while a legacy site is still on it, no new
 Netlify projects. Reference workflows:
 - Cloudflare Workers: `trythefit/.github/workflows/deploy.yml` (vinext + D1 migration + `cf deploy --prebuilt`),
-  `tally/.github/workflows/deploy.yml` / `omniscope/.github/workflows/deploy.yml` (Hono + D1 + `wrangler deploy`).
+  `tally/.github/workflows/deploy.yml` (Hono + D1 + `wrangler deploy`), `omniscope/.github/workflows/deploy.yml`
+  (Vite build + `wrangler deploy`).
 - Vercel: `ui-kit/.github/workflows/deploy.yml` (`VERCEL_TOKEN`, `.vercel/project.json`, `vercel deploy --prod`).
+
+**Don't stack workflows on a working platform integration.** In `sahgood-sites`, `personal-website-nextjs` and
+`zahraqayoom` already auto-deploy on `main` through Vercel's Git integration, and `sahgoodgroup` deploys through
+Cloudflare Workers Builds (GitHub holds no Cloudflare deploy token for it). Adding a second `deploy.yml` there would
+deploy every merge twice. Use the Actions `deploy.yml` when the repo needs preflight checks, remote D1 migrations,
+build-time env vars, or self-hosted runner minutes; otherwise let the host's Git integration do it. Netlify has no
+active site in `sahgood-sites` — `trythefit/netlify.toml` only makes the old Netlify project skip builds.
 
 Credentials and vars live on the GitHub repo, never in the workflow:
 - **Cloudflare:** secrets `CLOUDFLARE_API_TOKEN` (a custom token scoped to the one account + zone: “Edit Cloudflare
