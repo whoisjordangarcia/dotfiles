@@ -1,6 +1,6 @@
 ---
 name: sahgood-setup
-description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "pre-commit hook", "GitHub Actions minutes", "CI setup", "what goes in AGENTS.md", "free to host", "free plan limits", "public data feed", "cron to R2", "edge caching".
+description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), auto-deploy on merge to main (Cloudflare Workers / Vercel / Netlify), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "pre-commit hook", "GitHub Actions minutes", "CI setup", "auto-deploy", "deploy workflow", "what goes in AGENTS.md", "free to host", "free plan limits", "public data feed", "cron to R2", "edge caching".
 ---
 
 # Sahgood setup
@@ -135,6 +135,50 @@ exec bun run build
   Discord message per commit. Add the repo to it instead of adding `ci-notify` steps: webhook URL
   `https://ci.sahgood.com/github`, events `workflow_run`, JSON, secret from `~/.config/ci-notify/github-webhook-secret`
   (exact `gh api` command in the ci-notify README). Zero Actions minutes; the daily minutes alert stays in ci-notify.
+
+## Auto-deploy on merge to main
+
+**Every repo deploys itself when `main` moves.** A separate `.github/workflows/deploy.yml` runs only on
+`push: branches [main]` (plus `workflow_dispatch`), never on PRs. It uses one `concurrency: { group: deploy,
+cancel-in-progress: false }`, `environment: production`, `permissions: contents: read`, the self-hosted
+`[self-hosted, proxmox]` runner (zero minutes, internet-only), and gives the deploy token only to the steps that call
+the host — never to install/test/build. It runs `bun install --frozen-lockfile`, typecheck + unit tests, build with
+the production vars, then deploy. `main` CI queues instead of cancelling so a deploy is never cut off.
+
+### Pick the host the repo already uses
+
+| Host | Use it for | Pros | Cons |
+| --- | --- | --- | --- |
+| **Cloudflare Workers** (`vinext` product apps, Hono APIs, Workers static assets) | **Default for every Sahgood app**: `trythefit`, `tally`, `omniscope`, `sahgoodgroup` | Same account as D1/R2/Analytics; free plan; `cf` CLI deploys the Worker and assets; remote `cf d1 migrations apply <db> --dir drizzle` runs before `cf deploy --prebuilt`; one scoped token; edge caching/rate limits | Node from `.nvmrc` (≥22.19, needed by `cf`/Vite to load `cloudflare.config.ts`); every `bindings.secret()` must already exist on the Worker or deploy refuses; build vars come from the workflow env, not committed files |
+| **Vercel** | Only repos already living there: `ui-kit`, legacy Next.js sites (e.g. `personal-website-nextjs`) | Native Next.js/Vite builds and previews; `vercel deploy --prod` works without extra config once `.vercel/project.json` exists | Hobby plan bars commercial use; no D1/R2 (you end up split across providers); tokens are account-wide (no read-only); separate build minutes/billing |
+| **Netlify** | Legacy static/marketing sites already on it — **do not start new ones** | Simple static builds and `netlify deploy --prod --dir dist`; fine for a pure static page | Another platform to manage; free build-minute cap; no integrated D1/R2/auth; its Next.js support drifts from Workers/vinext. Prefer migrating a static marketing site to Workers static assets |
+
+**Recommendation for our need:** standardize auto-deploy on **Cloudflare Workers** for all house apps and APIs
+(`trythefit`, `tally`, `omniscope`, `sahgoodgroup` and new projects); keep **Vercel** only for the repos already
+there (`ui-kit` and legacy Next sites) with `VERCEL_TOKEN`; **Netlify** only while a legacy site is still on it, no new
+Netlify projects. Reference workflows:
+- Cloudflare Workers: `trythefit/.github/workflows/deploy.yml` (vinext + D1 migration + `cf deploy --prebuilt`),
+  `tally/.github/workflows/deploy.yml` / `omniscope/.github/workflows/deploy.yml` (Hono + D1 + `wrangler deploy`).
+- Vercel: `ui-kit/.github/workflows/deploy.yml` (`VERCEL_TOKEN`, `.vercel/project.json`, `vercel deploy --prod`).
+
+Credentials and vars live on the GitHub repo, never in the workflow:
+- **Cloudflare:** secrets `CLOUDFLARE_API_TOKEN` (a custom token scoped to the one account + zone: “Edit Cloudflare
+  Workers” + D1 Edit + Workers R2 Storage; the shared house token is kept at `~/.config/tally/cloudflare-deploy-token`
+  and is named “sahgood-sites deploy (CI)”) and `CLOUDFLARE_ACCOUNT_ID`; repo **variables** for the deploy preflight and
+  build (`BETTER_AUTH_URL`, `NEXT_PUBLIC_SITE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_FROM`, the seven Stripe
+  `NEXT_PUBLIC_*` price IDs, `VITE_*` for Tally/Omniscope); secrets for `R2_ACCOUNT_ID`, `ADMIN_EMAILS`,
+  `ADMIN_ALLOWED_IPS` and any other plain value that should not be public in repo settings. Worker **secrets**
+  (`BETTER_AUTH_SECRET`, `STRIPE_*`, `GEMINI_API_KEY`, `VERTEX_API_KEY`, `OPENCODE_GO_API_KEY`, etc.) stay on the
+  Worker and are set once; the deploy only needs to see they exist.
+- **Vercel:** secret `VERCEL_TOKEN` (account token, full access — no read-only exists); project/team IDs are written
+  into `.vercel/project.json` in the workflow.
+- **Netlify:** secrets `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID`; deploy with
+  `bunx netlify deploy --prod --dir <build-dir>`.
+
+**Fail loudly after onboarding.** Have the deploy job exit non-zero with a clear message when the host token is missing
+(silently skipping hides a broken deploy); while a repo is still being onboarded, a one-line `ready=false` notice is
+acceptable, but add the secrets before merging. Verify the first deploy with the repo's smoke check (live URL status,
+Worker version ID or D1 migration list) and record it in the PR/runbook.
 
 **Fast Playwright in CI** (Tally 2m25s → 1m04s, trythefit 2m21s → 1m02s):
 - No browser download: `channel: "chrome"` when `process.env.CI` (Google Chrome ships on `ubuntu-24.04` runners),
