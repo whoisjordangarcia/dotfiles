@@ -26,6 +26,7 @@
       "Bash(gh pr merge * -R whoisjordangarcia/zahraqayoom *)",
       "Bash(gh pr merge * -R whoisjordangarcia/personal-website-nextjs *)",
       "Bash(gh pr merge * -R whoisjordangarcia/brandmyframework *)",
+      "Bash(gh pr merge * -R whoisjordangarcia/sahgood-ops *)",
       "Bash(gh pr diff *)",
       "Bash(gh pr list *)",
       "Bash(gh pr view *)",
@@ -176,6 +177,9 @@
     },
     "claude-haiku-5-5": {
       "autoCompactWindow": 1000000
+    },
+    "claude-opus-5-6": {
+      "effortLevel": "high"
     }
   },
   "pluginConfigs": {
@@ -201,6 +205,10 @@
   "skipAutoPermissionPrompt": true,
   "useAutoModeDuringPlan": true,
   "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Merging a pull request (gh pr merge) in any repo other than whoisjordangarcia/trythefit, tally, sahgoodgroup, zahraqayoom, personal-website-nextjs, brandmyframework or sahgood-ops, or without naming the repo with -R"
+    ],
     "environment": [
       "$defaults",
       "Machine: the user's personal macOS laptop; repos under ~/dev are the user's own projects",
@@ -208,10 +216,6 @@
       "~/dev/dotfiles (whoisjordangarcia/dotfiles) is PUBLIC: committing or pushing secrets, tokens, private keys, real IP addresses or hostnames there is never acceptable",
       "Sensitive remote targets: any host, namespace or container whose name carries prod or production as a whole word",
       "curl and other HTTP requests to localhost / loopback addresses are routine local development"
-    ],
-    "soft_deny": [
-      "$defaults",
-      "Merging a pull request (gh pr merge) in any repo other than whoisjordangarcia/trythefit, tally, sahgoodgroup, zahraqayoom, personal-website-nextjs or brandmyframework, or without naming the repo with -R"
     ]
   },
   "voiceEnabled": true
