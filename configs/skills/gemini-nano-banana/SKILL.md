@@ -28,20 +28,21 @@ Use the Node from the user's nvm (`~/.nvm/versions/node/*/bin/node`, 22+) or any
 ```sh
 node ~/.claude/skills/gemini-nano-banana/scripts/generate.mjs \
   --prompt "Minimal wordmark for TryTheFit, a fashion try-on studio. Black on white, high-contrast serif, no mockup." \
-  --n 4 --model fast --size 1K --aspect 1:1 --out ./.design/logos/wordmark
+  --n 4 --size 1K --aspect 1:1 --out ./.design/logos/wordmark
 ```
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--prompt` / `--prompt-file` | required | What to make. |
 | `--n` | 1 | Variants, generated in parallel (max 8). Files are `<out>-1.png`, `<out>-2.png`, … |
-| `--model` | `fast` | `fast` = `gemini-nano-banana-2.1`, `quality` = `gemini-nano-banana-3`, or any model id. |
-| `--size` | `1K` | `1K` or `2K` (imageConfig.imageSize). |
+| `--model` | `quality` | `quality` = `gemini-nano-banana-3` (Nano Banana 3), `fast` = `gemini-nano-banana-2.1`, or any model id. |
+| `--size` | `1K` | `1K`, `2K`, `4K`, or `8K` (Nano Banana 3 only). About $0.03, $0.05, $0.11 and $0.34 an image, plus thinking. |
 | `--aspect` | model default | e.g. `1:1`, `3:4`, `16:9`. |
 | `--ref` | none | Reference image (png/jpg/webp), repeatable: style anchors, or the image to edit. |
 | `--out` | `./nano-banana` | Output path prefix (directories are created). |
 
-"Low quality for now" means `--model fast --size 1K`. Final assets: `--model quality --size 2K`.
+Use Nano Banana 3 (the default) for everything; the per-image price is the same as 2.1. Pass `--model fast` only when the
+user asks for 2.1. "Low quality for now" means `--size 1K`. Final assets: `--size 2K`.
 
 ## Working with the user
 

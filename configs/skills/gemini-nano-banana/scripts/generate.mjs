@@ -9,7 +9,7 @@ const BASE = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleap
 const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
 function parseArgs(argv) {
-  const a = { n: 1, model: "fast", size: "1K", out: "./nano-banana", ref: [] };
+  const a = { n: 1, model: "quality", size: "1K", out: "./nano-banana", ref: [] };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => {
@@ -53,7 +53,7 @@ async function generateOne(key, model, args, index) {
       contents: [{ role: "user", parts }],
       generationConfig: { responseModalities: ["IMAGE"], imageConfig },
     }),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(/^[48]K$/.test(args.size) ? 300_000 : 120_000),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${body?.error?.message ?? "request failed"}`);
@@ -80,7 +80,7 @@ async function generateOne(key, model, args, index) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.prompt) {
-    console.log("usage: generate.mjs --prompt <text> [--n 4] [--model fast|quality|<id>] [--size 1K|2K] [--aspect 1:1] [--ref img]... [--out prefix]");
+    console.log("usage: generate.mjs --prompt <text> [--n 4] [--model quality|fast|<id>] [--size 1K|2K|4K|8K] [--aspect 1:1] [--ref img]... [--out prefix]");
     process.exit(args.help ? 0 : 2);
   }
   const key = readKey();
