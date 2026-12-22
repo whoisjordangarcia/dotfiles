@@ -612,5 +612,5 @@
       }
     }
   },
-  "model": "llmproxy/claude-opus-5-5"
+  "model": "opencode-go/deepseek-v4.1-flash-fast"
 }
