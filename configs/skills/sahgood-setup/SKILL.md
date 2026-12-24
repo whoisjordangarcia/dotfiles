@@ -1,6 +1,6 @@
 ---
 name: sahgood-setup
-description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), auto-deploy on merge to main (Cloudflare Workers / Vercel / Netlify), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "pre-commit hook", "GitHub Actions minutes", "CI setup", "auto-deploy", "deploy workflow", "what goes in AGENTS.md", "free to host", "free plan limits", "public data feed", "cron to R2", "edge caching".
+description: Use when starting a new Sahgood project, or bringing an existing repo onto the Sahgood way - the house stack (Next.js on Cloudflare Workers via vinext, D1 + Drizzle, R2, Better Auth, Stripe, Bun), the lint/format setup (oxlint + oxfmt with oxlint-config-sahgood, knip, TypeScript 7) analytics (Tally at tally.sahgood.com) or the security baseline (site lock, admin allowlist, headers, fail-closed flags, deploy preflight), auto-deploy on merge to main (Cloudflare Workers / Vercel / Netlify), for product apps, Hono APIs on Workers, or marketing sites. Not for visual design. Triggers - "sahgood way", "sahgood setup", "set up a new project", "our stack", "our lint setup", "oxlint config", "add analytics", "tally tracker", "security baseline", "pre-commit hook", "GitHub Actions minutes", "CI setup", "auto-deploy", "deploy workflow", "release versions", "changelog", "what goes in AGENTS.md", "free to host", "free plan limits", "public data feed", "cron to R2", "edge caching".
 ---
 
 # Sahgood setup
@@ -31,7 +31,7 @@ Every shape uses the Tooling, Analytics and Security sections below.
 | Auth | **Better Auth** on D1: email+password (PBKDF2 via Web Crypto, ≤100k iterations), Google, verification + reset emails via **Resend** | Supabase Auth, JS scrypt (blows the 10 ms CPU budget) |
 | Payments | **Stripe** Checkout + webhook (`constructEventAsync`), idempotent per event id, prices on an allowlist | trusting client-sent price ids or metadata |
 | API shape | server components read D1; **server actions** for mutations; route handlers only for outside callers (webhooks, polling, upload URLs) | GraphQL, tRPC (more code, bigger Worker, more attack surface) |
-| Runtime/pkg | **Bun** pinned via `"packageManager": "bun@<x>"`; Node from `.nvmrc` (needs TS stripping, ≥22.19) for vite/`cf` | npm/yarn/pnpm |
+| Runtime/pkg | **Bun** pinned via `"packageManager": "bun@<x>"`; **Node 26** in every repo: `.nvmrc` is `26`, and **every workflow job** has a `setup-node` step with `node-version-file: .nvmrc` (without it, a job silently uses the runner's own Node), never a number of its own. **Vercel ignores `.nvmrc`**: any repo it builds also needs `"engines": { "node": "26.x" }` in `package.json`, or it uses the project's dashboard setting | npm/yarn/pnpm |
 
 ## Tooling (Rust/native first)
 
@@ -149,7 +149,7 @@ the production vars, then deploy. `main` CI queues instead of cancelling so a de
 
 | Host | Use it for | Pros | Cons |
 | --- | --- | --- | --- |
-| **Cloudflare Workers** (`vinext` product apps, Hono APIs, Workers static assets) | **Default for every Sahgood app**: `trythefit`, `tally`, `omniscope`, `sahgoodgroup` | Same account as D1/R2/Analytics; free plan; `cf` CLI deploys the Worker and assets; remote `cf d1 migrations apply <db> --dir drizzle` runs before `cf deploy --prebuilt`; one scoped token; edge caching/rate limits | Node from `.nvmrc` (≥22.19, needed by `cf`/Vite to load `cloudflare.config.ts`); every `bindings.secret()` must already exist on the Worker or deploy refuses; build vars come from the workflow env, not committed files |
+| **Cloudflare Workers** (`vinext` product apps, Hono APIs, Workers static assets) | **Default for every Sahgood app**: `trythefit`, `tally`, `omniscope`, `sahgoodgroup` | Same account as D1/R2/Analytics; free plan; `cf` CLI deploys the Worker and assets; remote `cf d1 migrations apply <db> --dir drizzle` runs before `cf deploy --prebuilt`; one scoped token; edge caching/rate limits | Node 26 from `.nvmrc` (`cf`/Vite need it to load `cloudflare.config.ts`); every `bindings.secret()` must already exist on the Worker or deploy refuses; build vars come from the workflow env, not committed files |
 | **Vercel** | Only repos already living there: `ui-kit`, legacy Next.js sites (e.g. `personal-website-nextjs`) | Native Next.js/Vite builds and previews; `vercel deploy --prod` works without extra config once `.vercel/project.json` exists | Hobby plan bars commercial use; no D1/R2 (you end up split across providers); tokens are account-wide (no read-only); separate build minutes/billing |
 | **Netlify** | Legacy static/marketing sites already on it — **do not start new ones** | Simple static builds and `netlify deploy --prod --dir dist`; fine for a pure static page | Another platform to manage; free build-minute cap; no integrated D1/R2/auth; its Next.js support drifts from Workers/vinext. Prefer migrating a static marketing site to Workers static assets |
 
@@ -199,6 +199,61 @@ Worker version ID or D1 migration list) and record it in the PR/runbook.
 - Build once with a cache (`.next/cache` keyed on `bun.lock` + a source hash), serve that production build
   (`next start`) to Playwright in CI, and upload reports/traces only on failure.
 
+## Releases: a version and a changelog line per merge
+
+**Every merge to `main` is a release, and nobody types a version.** `scripts/release.mjs` works it out from git history:
+it starts at the newest `CHANGELOG.md` entry and gives each merge since then the next number. Parallel branches never
+claim the same version, and a deploy that was cancelled or failed is picked up by the next one.
+
+| PR title | Bump | Changelog section |
+| --- | --- | --- |
+| `feat: …` | minor | Features |
+| `fix: …` | patch | Fixes |
+| `feat!: …`, `fix!: …` or a `BREAKING CHANGE:` line | major | Features or Fixes (Other for the rest), marked **Breaking** |
+| anything else | patch | Other |
+
+The PR title becomes the changelog line, so write it in plain words. PRs stacked into another PR's branch are listed
+under the one that landed.
+
+**Copy from TryTheFit:**
+
+| File | Change for this repo |
+| --- | --- |
+| `scripts/release.mjs` | `REPO`, the repo's GitHub URL. Needs Node 26 from `.nvmrc`: before 24.2 there is no `import.meta.main`, so it exits cleanly having done nothing. Repos that lint `no-console` need `// oxlint-disable-next-line no-console -- the release job reads this output` above its `console.log` |
+| `tests/unit/release.test.ts` | the import paths; it needs real git, so where vitest runs tests in workerd, run it with `bun test` and exclude it from vitest; where vitest already has a Node project, run it there |
+| `.github/workflows/deploy.yml` | in the job that **builds**: checkout with `fetch-depth: 0` and `filter: blob:none`, `setup-node` from `.nvmrc`, then `node scripts/release.mjs` before the build. After the deploy: the `release` job, which `needs` the deploy job and its `ready` output (add `outputs:` if the job has none) |
+| `lib/version.ts` | nothing for Next.js; a Vite app imports `version` from its `package.json` the same way |
+| `AGENTS.md` "Releases", PR template comment | where the version shows |
+
+Show the version small and grey: site footer after the copyright, the account menu, and the admin header linked to the
+changelog.
+
+**First setup, in order:**
+1. Branch from an up-to-date `main` and commit nothing yet: the script counts every commit since the newest entry, your own included.
+2. `package.json` needs a `"version"` field (Tally has none). The script only replaces one; without it the version silently stays unset.
+3. Pick the commit that is **1.0.0**: the merge that first put the current product live (ask the owner if several fit).
+   Not launched yet? Start at `0.1.0` instead, and keep `feat!:`/`fix!:` for the launch: the first one makes it `1.0.0`. Write its entry by hand, with the
+   full 40-character sha, and set `package.json` to `1.0.0`:
+   `## [1.0.0](https://github.com/<owner>/<repo>/commit/<sha>) (YYYY-MM-DD)`
+4. `node scripts/release.mjs` backfills every merge since. Reword unclear lines now; after this, never edit versions or entries by hand.
+5. Sum up anything older as a few `0.x` entries by period. Backfilled versions get no git tags.
+
+**Traps:**
+- **Each site has its own version, changelog and script copy.** Never share a number or a release job between repos.
+- The `release` job alone gets `contents: write`. It pushes with the built-in `GITHUB_TOKEN`, which starts no workflow,
+  so its `chore(release): vX.Y.Z` commit doesn't deploy again. With a personal token every merge
+  would deploy twice.
+- It checks out into its own folder (`path: release`): the self-hosted runner keeps the deploy's checkout, where the
+  pre-commit hook is installed.
+- A branch rule that requires PRs on `main` blocks its push; allow GitHub Actions to bypass that rule.
+- **Public repo:** `runs-on: ubuntu-24.04`.
+- **Repo deployed by Cloudflare Workers Builds:** put the `release` job alone in `.github/workflows/release.yml`, on push
+  to `main` (copy sahgoodgroup's). The bot's commit makes the host build a second
+  time, now with the new version; that is accepted.
+- **Repo deployed by Vercel's Git integration:** stop and ask the owner. Vercel may refuse to deploy the bot's commit on a
+  private repo (Hobby plan; not tested). Deploying from Actions with `vercel deploy`, as ui-kit does, avoids that.
+- **npm package** (`oxlint-config-sahgood`): keeps its own flow, a `version` bump in the PR.
+
 ## Project `AGENTS.md`
 
 Every repo has an `AGENTS.md` (and never a `CLAUDE.md`, which hides it). Keep it to rules and traps, one line each;
@@ -206,7 +261,7 @@ anything readable from the source stays in the source. Sections, in order:
 
 1. **What it is**: one line (product, runtime, which shape above).
 2. **Commands**: `dev`, `build`, `typecheck`, `lint`, `format`, `test:unit`, `test:e2e`, `prepr`, `deploy`,
-   `db:migrate:local`; which Node (`.nvmrc`) and Bun versions.
+   `db:migrate:local`; Node 26 (`.nvmrc`) and the Bun version.
 3. **Before committing / before a PR**: the hook runs automatically; run `bun run prepr` before a PR. CI runs only
    E2E (and the deploy). Any PR that changes what a user sees carries **before and after screenshots** (see Pull requests).
 4. **Config and secrets**: where each kind lives (Worker secrets, plain vars from the deploy shell, `NEXT_PUBLIC_*` at
@@ -214,13 +269,16 @@ anything readable from the source stays in the source. Sections, in order:
 5. **Layout**: where routes, server logic (`lib/`), schema/migrations, tests and scripts live.
 6. **Traps**: the project's own gotchas (migrations before deploy, `.dev.vars` precedence, anything that bit before).
 7. **Owner-only actions**: deploys, DNS, Cloudflare/Stripe/Google account changes, secrets, merges: stop and ask.
-8. **Runbooks**: link `docs/runbooks/` and say which runbook covers deploy, migrations and rollback.
+8. **Releases**: every merge is a release, the PR title is the changelog line, where the version shows.
+9. **Runbooks**: link `docs/runbooks/` and say which runbook covers deploy, migrations and rollback.
 
 ## Pull requests: show it works
 
 Every repo ships `.github/pull_request_template.md`. A PR proves the change works, not just that it compiles:
 
 ```markdown
+<!-- The PR title becomes the changelog line: "feat: ..." or "fix: ...", in plain words. -->
+
 ## What changed
 - 
 
@@ -365,7 +423,8 @@ declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the de
 1. Copy, per shape:
    - **Every shape**, from TryTheFit: `.oxlintrc.json` (then pick the base), `oxfmt.config.ts`, `bunfig.toml`,
      `knip.json`, `.githooks/`, `scripts/{prepr,deploy-preflight,worker-size}.sh`, `.nvmrc`, `utils/safe-redirect.ts`,
-     the `"packageManager"`, `"prepare"` (per-worktree form) and script entries in `package.json`.
+     the `"packageManager"`, `"prepare"` (per-worktree form) and script entries in `package.json`. Then the files in
+     Releases above, starting the changelog at `0.1.0`; title the PR that goes live `feat!: …`, which makes it `1.0.0`.
    - **Product app**, also from TryTheFit: `cloudflare.config.ts`, `vite.config.ts`, `next.config.mjs`,
      `lib/{db,auth,session,password,email,email-templates,storage,site-lock,security-headers}`, `scripts/test-stack.sh`.
    - **API/service**, from Tally: `wrangler.jsonc`, `src/worker` layout, `web/` (Vite) and its build/deploy scripts;
