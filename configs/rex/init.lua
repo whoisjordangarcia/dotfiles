@@ -123,6 +123,24 @@ rex.action{
   end,
 }
 
+-- client.tab.new takes no directory, so new tabs go through this to open where you are.
+rex.action{
+  name  = "new_tab_here",
+  title = "New Tab in This Tab's Directory",
+  run   = function(ctx)
+    local _, err = rex.session.new_window{
+      session_id = ctx.session_id,
+      focus      = true,
+      layout     = rex.layout.block{
+        flavor  = terminal .. ".shell",
+        options = { cwd = focused_dir(ctx) },
+      },
+    }
+    if err ~= nil then error(err, 0) end
+  end,
+}
+
+rex.bind("cmd+t", "new_tab_here")
 rex.bind("cmd+d", "split_worktree", { direction = "right" })
 rex.bind("cmd+shift+d", "split_worktree", { direction = "down" })
 rex.bind("cmd+shift+g", "diff_side")
@@ -139,11 +157,11 @@ local P = "ctrl+a>"
 rex.bind(P .. "ctrl+a", "pane.send_key", { key = "ctrl+a" })
 rex.bind(P .. "r", "client.config.reload")
 
--- Splits and new tab (tmux: % ' " c) — splits open in this tab's worktree/cwd
+-- Splits and new tab (tmux: % ' " c) — all open in this tab's worktree/cwd
 rex.bind(P .. "shift+5", "split_worktree", { direction = "right" })
 rex.bind(P .. "'", "split_worktree", { direction = "down" })
 rex.bind(P .. "shift+'", "split_worktree", { direction = "down" })
-rex.bind(P .. "c", "client.tab.new")
+rex.bind(P .. "c", "new_tab_here")
 rex.bind(P .. "z", "pane.zoom")
 rex.bind(P .. "x", "pane.close")
 rex.bind(P .. ",", "client.tab.rename")
