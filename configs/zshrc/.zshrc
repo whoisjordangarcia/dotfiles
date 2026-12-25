@@ -217,3 +217,9 @@ export AGENT_BROWSER_SESSION=main
 
 # opencode
 export PATH="$HOME/.opencode/bin:$PATH"
+
+# Mac mini: a new Rex terminal that opens in $HOME (a fresh session or tab) starts
+# in the notes vault instead. Splits and `rex new -c DIR` keep their own cwd.
+if [[ -o interactive && -n "$REX_BLOCK" && "${HOST%%.*}" == Jordans-Mac-mini && "$PWD" == "$HOME" && -d "$HOME/dev/notes" ]]; then
+  cd "$HOME/dev/notes"
+fi

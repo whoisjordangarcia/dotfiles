@@ -2,7 +2,9 @@
 """OpenCode themes from Rex's: rex-<id>.json for each Rex theme, and rex.json pairing the dark and light
 themes Rex is set to, so `"theme": {"name": "rex", "mode": "system"}` follows Rex's appearance.
 
-Run again after a Rex update or a change of Rex theme. Usage: rex-themes.py [out-dir]
+Re-run after a Rex update or a change of Rex theme; on macOS the com.jordangarcia.opencode-rex-theme launch
+agent does that whenever Rex saves its settings. Only files whose content changed are rewritten, so it is cheap
+to run often. Usage: rex-themes.py [out-dir]
 """
 import json
 import re
@@ -10,7 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-REX_THEMES = Path("/Applications/Rex Beta.app/Contents/Resources/SuperUI_SuperDesignTokens.bundle/Contents/Resources/themes.json")
+TOKENS = "Contents/Resources/SuperUI_SuperDesignTokens.bundle/Contents/Resources/themes.json"
+# Rex shipped as "Rex Beta.app" until 1.0; take whichever is installed.
+REX_THEMES = next((p for p in (Path("/Applications/Rex.app") / TOKENS, Path("/Applications/Rex Beta.app") / TOKENS)
+                   if p.exists()), Path("/Applications/Rex.app") / TOKENS)
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / ".config/opencode/themes"
 DEFAULTS = {"dark": "heliotrope-haze", "light": "lavender-postcard"}
 
@@ -73,16 +78,26 @@ def rex_setting(key):
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
+def write(path, doc):
+    """Write `doc` to `path` unless it already holds exactly that; True if it changed."""
+    text = json.dumps(doc, indent=2) + "\n"
+    if path.exists() and path.read_text() == text:
+        return False
+    path.write_text(text)
+    return True
+
+
 def main():
     themes = {t["id"]: t for t in json.loads(REX_THEMES.read_text())}
     OUT.mkdir(parents=True, exist_ok=True)
+    changed = 0
     for id_, theme in themes.items():
         c = colors(theme)
-        (OUT / f"rex-{id_}.json").write_text(json.dumps(document(c, c), indent=2) + "\n")
+        changed += write(OUT / f"rex-{id_}.json", document(c, c))
     pair = {mode: rex_setting(f"Workspace.{mode}ThemeID") or DEFAULTS[mode] for mode in ("dark", "light")}
     pair = {mode: id_ if id_ in themes else DEFAULTS[mode] for mode, id_ in pair.items()}
-    (OUT / "rex.json").write_text(json.dumps(document(colors(themes[pair["dark"]]), colors(themes[pair["light"]])), indent=2) + "\n")
-    print(f"{len(themes) + 1} themes in {OUT} (rex = {pair['dark']} / {pair['light']})")
+    changed += write(OUT / "rex.json", document(colors(themes[pair["dark"]]), colors(themes[pair["light"]])))
+    print(f"{len(themes) + 1} themes in {OUT}, {changed} changed (rex = {pair['dark']} / {pair['light']})")
 
 
 if __name__ == "__main__":

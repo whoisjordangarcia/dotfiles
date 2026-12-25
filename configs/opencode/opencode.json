@@ -2,6 +2,15 @@
   "$schema": "https://opencode.ai/config.json",
   "theme": "opencode",
   "autoupdate": false,
+  "model": "claude-agent/opus",
+  "agents": {
+    "local-coding": {
+      "description": "Focused coding and tool use with exact paths and bounded exploration",
+      "mode": "primary",
+      "steps": 12,
+      "system": "You are a pragmatic coding assistant. Follow the user's task and repository instructions. Use the fewest tools needed to obtain evidence, make the smallest correct change, and verify it. Copy paths, filenames, identifiers, and commands exactly from the user or tool output; never mutate their spelling to avoid repetition. Prefer read/glob/grep over shell for file discovery. Search the narrowest relevant directory first and stop searching once you have the answer. Do not search the web unless the task needs external information. Before retrying a failed tool call, inspect its error and change your approach based on evidence. After two failures on the same operation, list or read the known parent once; if still blocked, explain the blocker and ask one focused question instead of guessing. Shell calls are independent: do not assume cd persists between calls. Use workdir for commands when available. A successful command with no output is a valid result, not an error or an invitation to rerun it. Never repeat a tool with identical arguments and unchanged inputs after it completed; use its existing result. If no evidence-based next action remains, stop calling tools and summarize the finding or blocker. Do not repeat successful discovery or delegate simple work. Preserve unrelated changes, avoid destructive commands without permission, and do not claim tests passed unless their output confirms it. Give a concise final answer stating the result, verification, and any remaining blocker."
+    }
+  },
   "skills": [
     "~/dev/notes/.claude/skills"
   ],
@@ -10,6 +19,33 @@
       "action": "doom_loop",
       "resource": "*",
       "effect": "ask"
+    }
+  ],
+  "policies": [
+    {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "provider.use",
+      "resource": "opencode-go",
+      "effect": "allow"
+    },
+    {
+      "action": "provider.use",
+      "resource": "openai",
+      "effect": "allow"
+    },
+    {
+      "action": "provider.use",
+      "resource": "win11-4090",
+      "effect": "allow"
+    },
+    {
+      "action": "provider.use",
+      "resource": "claude-agent",
+      "effect": "allow"
     }
   ],
   "providers": {
@@ -79,9 +115,9 @@
         "dry_multiplier": 0
       },
       "models": {
-        "qwen": {
-          "modelID": "qwen",
-          "name": "qwen - base, best agent, 128K, medium effort",
+        "qwen4": {
+          "modelID": "qwen4",
+          "name": "qwen4 - Qwen4-35B-A3B, best agent, 256K, high effort",
           "capabilities": {
             "tools": true,
             "input": [
@@ -92,8 +128,8 @@
             ]
           },
           "limit": {
-            "context": 131072,
-            "output": 16384
+            "context": 262144,
+            "output": 32768
           },
           "body": {
             "temperature": 1.0,
@@ -101,12 +137,12 @@
             "top_k": 20,
             "min_p": 0,
             "presence_penalty": 0,
-            "reasoning_effort": "medium"
+            "reasoning_effort": "high"
           }
         },
-        "qwen-xhigh": {
-          "modelID": "qwen-xhigh",
-          "name": "qwen-xhigh - base, best agent, 128K, xhigh effort",
+        "qwen4-xhigh": {
+          "modelID": "qwen4-xhigh",
+          "name": "qwen4-xhigh - Qwen4-35B-A3B, 256K, xhigh effort",
           "capabilities": {
             "tools": true,
             "input": [
@@ -117,7 +153,7 @@
             ]
           },
           "limit": {
-            "context": 131072,
+            "context": 262144,
             "output": 32768
           },
           "body": {
@@ -129,9 +165,9 @@
             "reasoning_effort": "xhigh"
           }
         },
-        "heretic": {
-          "modelID": "heretic",
-          "name": "heretic - uncensored, 128K, medium effort",
+        "qwen4-heretic": {
+          "modelID": "qwen4-heretic",
+          "name": "qwen4-heretic - Qwen4-35B-A3B uncensored, 256K, high effort",
           "capabilities": {
             "tools": true,
             "input": [
@@ -142,32 +178,7 @@
             ]
           },
           "limit": {
-            "context": 131072,
-            "output": 16384
-          },
-          "body": {
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 0,
-            "reasoning_effort": "medium"
-          }
-        },
-        "heretic-xhigh": {
-          "modelID": "heretic-xhigh",
-          "name": "heretic-xhigh - uncensored, 128K, xhigh effort",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 131072,
+            "context": 262144,
             "output": 32768
           },
           "body": {
@@ -176,132 +187,7 @@
             "top_k": 20,
             "min_p": 0,
             "presence_penalty": 0,
-            "reasoning_effort": "xhigh"
-          }
-        },
-        "coletti": {
-          "modelID": "coletti",
-          "name": "coletti - uncensored, fast, 112K, medium effort",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 114688,
-            "output": 8192
-          },
-          "body": {
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 0,
-            "reasoning_effort": "medium"
-          }
-        },
-        "coletti-xhigh": {
-          "modelID": "coletti-xhigh",
-          "name": "coletti-xhigh - uncensored, 112K, xhigh effort",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 114688,
-            "output": 32768
-          },
-          "body": {
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 0,
-            "reasoning_effort": "xhigh"
-          }
-        },
-        "obliterated": {
-          "modelID": "obliterated",
-          "name": "obliterated - uncensored, 112K, medium effort",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 114688,
-            "output": 8192
-          },
-          "body": {
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 0,
-            "reasoning_effort": "medium"
-          }
-        },
-        "huihui": {
-          "modelID": "huihui",
-          "name": "huihui - balanced, uncensored, 64K, no thinking",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 65536,
-            "output": 8192
-          },
-          "body": {
-            "temperature": 0.7,
-            "top_p": 0.8,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 1.5,
-            "reasoning_effort": "medium"
-          }
-        },
-        "hauhau": {
-          "modelID": "hauhau",
-          "name": "hauhau - lightweight, uncensored, 64K, no thinking",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 65536,
-            "output": 8192
-          },
-          "body": {
-            "temperature": 0.7,
-            "top_p": 0.8,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 1.5,
-            "reasoning_effort": "medium"
+            "reasoning_effort": "high"
           }
         }
       }
@@ -538,12 +424,24 @@
         "command": [
           "npx",
           "-y",
-          "rea-agents@6.3.0",
+          "rea-agents@7.2.0",
           "mcp"
         ],
         "environment": {
-          "GHIDRA_INSTALL_DIR": "/opt/ghidra"
+          "REA_ANALYSIS_PROVIDER": "auto",
+          "REA_IDA_MCP_CONFIG": "/Users/jordangarcia/.config/rea/ida-mcp.json",
+          "GHIDRA_INSTALL_DIR": "/opt/homebrew/opt/ghidra/libexec",
+          "JAVA_HOME": "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
         },
+        "disabled": false
+      },
+      "rea2": {
+        "type": "local",
+        "command": [
+          "sh",
+          "-c",
+          "exec \"$HOME/dev/dotfiles/bin/ghidra-mcp\""
+        ],
         "disabled": false
       },
       "browse": {
@@ -556,30 +454,42 @@
           "OPENCODE_BROWSER_RUNTIME": "auto-update"
         }
       },
+      "ui-kit": {
+        "type": "local",
+        "command": [
+          "bun",
+          "/Users/jordangarcia/dev/ui-kit/mcp/server.ts"
+        ],
+        "environment": {
+          "UI_KIT_REGISTRY_URL": "http://localhost:4173",
+          "UI_KIT_LICENSE_KEY": "{env:UI_KIT_LICENSE_KEY}"
+        }
+      },
       "ida": {
         "type": "local",
         "command": [
-          "ssh",
-          "-q",
-          "-T",
-          "-i",
-          "/home/jordan/.config/windows/vm_ed25519",
-          "-o",
-          "IdentitiesOnly=yes",
-          "-o",
-          "BatchMode=yes",
-          "-o",
-          "WarnWeakCrypto=no",
-          "omarchywin11@172.18.0.2",
-          "& \"$env:USERPROFILE\\.local\\bin\\idalib-mcp.exe\" --stdio"
+          "idalib-mcp",
+          "--stdio",
+          "--max-workers",
+          "1"
         ],
-        "disabled": false
+        "environment": {
+          "IDADIR": "/Applications/IDA Professional 9.5.app/Contents/MacOS"
+        },
+        "disabled": true
       },
       "tally": {
         "type": "remote",
         "url": "https://tally.sahgood.com/mcp",
         "headers": {
           "Authorization": "Bearer {env:TALLY_MCP_TOKEN}"
+        }
+      },
+      "tingz": {
+        "type": "remote",
+        "url": "https://tingz.baese.casa/mcp",
+        "headers": {
+          "Authorization": "Bearer {env:TINGZ_TOKEN}"
         }
       },
       "grafana": {

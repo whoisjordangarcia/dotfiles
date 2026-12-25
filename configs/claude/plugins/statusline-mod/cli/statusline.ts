@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { collectBaseRef, collectBranchDiff, collectCi, collectGit, collectNodeApps, collectPr, osc8Supported } from '../hooks/statusline/collect.ts'
+import { collectRexApps, collectBaseRef, collectBranchDiff, collectCi, collectGit, collectNodeApps, collectPr, osc8Supported } from '../hooks/statusline/collect.ts'
 import { fromPayload } from '../hooks/statusline/payload.ts'
 import { ciGlyph, render } from '../hooks/statusline/render.ts'
 import type { Io, Shared, State } from '../hooks/statusline/types.ts'
@@ -137,6 +137,14 @@ async function main(raw: string): Promise<string> {
       if (age(nodeFile) >= 30) write(nodeFile, (await collectNodeApps(io, cwd)).join(' '))
       state.nodeApps = readFileSync(nodeFile, 'utf8').split(' ').filter(Boolean)
     }
+  }
+
+  // The mod's Rex apps, or without it a 5s cache per pane: the rex call isn't paid on every refresh.
+  const block = process.env.REX_BLOCK ?? ''
+  if (!shared && block) {
+    const rexFile = `${TMP}/claude-statusline-rex-cache/${md5(block)}`
+    if (age(rexFile) >= 5) write(rexFile, (await collectRexApps(io, block)).join(' '))
+    state.rex = readFileSync(rexFile, 'utf8').split(' ').filter(Boolean)
   }
 
   // Detected and cached by the mod; worked out here only without it.

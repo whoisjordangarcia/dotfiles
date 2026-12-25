@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { appRows, collectBaseRef, collectBranchDiff, collectCi, collectGit, collectPr, nodeAppsIn, osc8Supported, scanListeners } from './statusline/collect'
+import { appRows, collectRexApps, collectBaseRef, collectBranchDiff, collectCi, collectGit, collectPr, nodeAppsIn, osc8Supported, scanListeners } from './statusline/collect'
 import { appLabel, ciGlyph, nodeAppUrl, truncate } from './statusline/render'
 import type { Apps, PrRow } from '../types'
 import type { Io, Shared } from './statusline/types'
@@ -15,7 +15,7 @@ const prRow = atom({ plugin: 'statusline-mod', key: 'pr' } as const, null as PrR
 
 // Each source on its own lifetime, so the 1s statusLine refresh never waits on the slow ones: git moves
 // as you work; the base branch, PR and CI rarely do (and cost a network call or a dozen git runs).
-const TTL_MS = { git: 3000, diff: 3000, base: 600_000, pr: 120_000, ci: 60_000, node: 30_000, osc8: 60_000 }
+const TTL_MS = { git: 3000, diff: 3000, base: 600_000, pr: 120_000, ci: 60_000, node: 30_000, osc8: 60_000, rex: 5000 }
 // Between turns the tree mostly changes by hand, so git and the diff are polled this much less often.
 const IDLE_FACTOR = 5
 const POLL_MS = 1000
@@ -53,7 +53,7 @@ const mod = {
   id: '',
   // speed starts empty, not absent: the statusLine then holds its tok/s row from the first draw.
   shared: { cwd: '', baseRef: '', ci: '', nodeApps: [], speed: {} } as Shared,
-  fetched: { git: -Infinity, diff: -Infinity, base: -Infinity, pr: -Infinity, ci: -Infinity, node: -Infinity, osc8: -Infinity },
+  fetched: { git: -Infinity, diff: -Infinity, base: -Infinity, pr: -Infinity, ci: -Infinity, node: -Infinity, osc8: -Infinity, rex: -Infinity },
   /** The branch the PR, CI and base were fetched for. */
   branch: '',
   ci: '' as PrRow['ci'],
@@ -152,6 +152,12 @@ async function refresh($: EngineInterface) {
       mod.fetched.node = now
       const rows = await appRows(io, cwd, s.nodeApps)
       if (JSON.stringify(rows) !== JSON.stringify(await read($, apps))) await update($, apps, () => rows)
+    }
+    // Which Rex apps are attached to this session (phone, Mac, PC…); left unset outside Rex.
+    if (now - mod.fetched.rex >= TTL_MS.rex) {
+      const block = (await $.env.get('REX_BLOCK')) ?? ''
+      if (block) s.rex = await collectRexApps(io, block)
+      mod.fetched.rex = now
     }
     if (now - mod.fetched.osc8 >= TTL_MS.osc8) {
       const vars = {

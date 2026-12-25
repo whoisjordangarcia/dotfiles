@@ -87,6 +87,13 @@ function effortDisplay(level: string) {
   return `${ACCENT}${e}${RESET}`
 }
 
+const REX_GLYPHS: Record<string, string> = { ios: '📱', ipados: '📱', android: '📱', macos: '💻', windows: '🪟', linux: '🐧' }
+
+/** One glyph per Rex app attached to the session, so you can see where it is open; unknown platforms by name. */
+export function rexDisplay(platforms: string[] | undefined) {
+  return (platforms ?? []).map(p => REX_GLYPHS[p] ?? `${DIM}${p}${RESET}`).join('')
+}
+
 // Last on line 1, so nothing after it shifts as it changes.
 function speedDisplay(s: Speed | undefined) {
   if (!s) return ''
@@ -284,11 +291,13 @@ export function render(s: State, opts: Opts) {
     if (cachePct < 80) cache = ` ${DIM}⚡${cachePct}%${RESET}`
   }
   const speed = speedDisplay(s.speed)
+  const rex = rexDisplay(s.rex)
 
   // Optional segments shed on a narrow pane (a folded phone): the meter (the % stays), cache %, then token count.
   const line1 = (incTok: boolean, incCache: boolean, incSpeed = true, incBar = true) => {
     let l = `${WHITE}$${s.cost.toFixed(2)}${RESET}`
     if (modelSegment) l = `${modelSegment}${SEP}${l}`
+    if (rex) l = `${rex} ${l}`
     l += `${SEP}${incBar ? contextBar : pctText.replace(/^(\x1b\[[0-9;]*m) +/, '$1')}`
     if (incTok) l += tokens
     l += warn

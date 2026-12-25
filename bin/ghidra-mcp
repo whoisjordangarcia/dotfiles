@@ -1,0 +1,37 @@
+#!/bin/bash
+# Headless Ghidra + REA MCP server, running in a Proxmox container and reached over SSH stdio.
+#
+#   ghidra-mcp                run the MCP server (what the MCP clients launch)
+#   ghidra-mcp push <file>    copy a binary into the container, print the path to give the MCP tools
+#   ghidra-mcp <rea args>     any other rea command, e.g. ghidra-mcp doctor --provider ghidra
+#
+# The Proxmox SSH target (user@host) is machine-local, not in this public repo:
+#   mkdir -p ~/.config/ghidra-mcp && echo 'root@<proxmox-ip>' > ~/.config/ghidra-mcp/host
+set -euo pipefail
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/ghidra-mcp/host"
+HOST="${GHIDRA_MCP_HOST:-}"
+if [[ -z "$HOST" && -r "$CONFIG" ]]; then
+	IFS= read -r HOST <"$CONFIG" || true
+fi
+if [[ -z "$HOST" ]]; then
+	echo "ghidra-mcp: no host. Put user@host in $CONFIG or set GHIDRA_MCP_HOST" >&2
+	exit 1
+fi
+CTID="${GHIDRA_MCP_CTID:-133}"
+WORK=/home/rea/work
+
+# System ssh on purpose: macOS grants LAN access per binary and Homebrew's ssh doesn't have it.
+SSH=(/usr/bin/ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 "$HOST")
+
+if [[ "${1:-}" == "push" ]]; then
+	[[ $# -eq 2 && -f "$2" ]] || { echo "usage: ghidra-mcp push <file>" >&2; exit 2; }
+	name=$(basename -- "$2")
+	name=${name//[^A-Za-z0-9._-]/_}
+	"${SSH[@]}" "pct exec $CTID -- setpriv --reuid=rea --regid=rea --init-groups tee $WORK/$name >/dev/null" <"$2"
+	echo "$WORK/$name"
+	exit 0
+fi
+
+[[ $# -gt 0 ]] || set -- mcp
+exec "${SSH[@]}" "pct exec $CTID -- /usr/local/bin/rea-headless $(printf '%q ' "$@")"

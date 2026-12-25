@@ -83,9 +83,6 @@
       "Read(~/.config/gh/**)",
       "Read(~/.gnupg/**)"
     ],
-    "ask": [
-      "Bash(git push *)"
-    ],
     "defaultMode": "auto"
   },
   "hooks": {
@@ -101,7 +98,6 @@
       }
     ]
   },
-  "enableArtifact": false,
   "statusLine": {
     "type": "command",
     "command": "STATUSLINE_ONE_LINE=1 ~/.claude/statusline.sh",
@@ -194,7 +190,7 @@
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
   "theme": "auto",
-  "verbose": true,
+  "verbose": false,
   "preferredNotifChannel": "ghostty",
   "autoCompactEnabled": true,
   "terminalProgressBarEnabled": true,
@@ -214,5 +210,6 @@
       "Merging a pull request (gh pr merge) in any repo other than whoisjordangarcia/trythefit, tally, sahgoodgroup, zahraqayoom, personal-website-nextjs or brandmyframework, or without naming the repo with -R"
     ]
   },
-  "voiceEnabled": true
+  "voiceEnabled": true,
+  "timeFormat": "12-hour"
 }
