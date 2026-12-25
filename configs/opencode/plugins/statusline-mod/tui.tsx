@@ -1,6 +1,6 @@
 import { Plugin, usePlugin } from '@opencode/plugin/tui'
 import { execFile } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { access, readFile, stat } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { type Accessor, createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from 'solid-js'
@@ -13,8 +13,8 @@ import type { Diff, Git, Io, Limit, Pr, State } from '../../../claude/plugins/st
 // resolving it, so a static relative import would look beside the link; these resolve from the file's
 // real place in dotfiles.
 const statusline = new URL('../../../claude/plugins/statusline-mod/hooks/statusline/', pathToFileURL(realpathSync(fileURLToPath(import.meta.url))))
-const { appRows, collectBaseRef, collectBranchDiff, collectCi, collectGit, collectNodeApps, collectPr }: typeof import('../../../claude/plugins/statusline-mod/hooks/statusline/collect') = await import(new URL('collect.ts', statusline).href)
-const { ciGlyph, fitLine, formatTokens, line2, nodeAppUrl, round }: typeof import('../../../claude/plugins/statusline-mod/hooks/statusline/render') = await import(new URL('render.ts', statusline).href)
+const { appRows, collectRexApps, collectBaseRef, collectBranchDiff, collectCi, collectGit, collectNodeApps, collectPr }: typeof import('../../../claude/plugins/statusline-mod/hooks/statusline/collect') = await import(new URL('collect.ts', statusline).href)
+const { ciGlyph, fitLine, rexDisplay, formatTokens, line2, nodeAppUrl, round }: typeof import('../../../claude/plugins/statusline-mod/hooks/statusline/render') = await import(new URL('render.ts', statusline).href)
 
 // As statusline-mod's register.tsx: git moves as you work; the base branch, PR and CI rarely do.
 const TTL_MS = { git: 3000, diff: 3000, base: 600_000, pr: 120_000, ci: 60_000, node: 30_000 }
@@ -671,6 +671,16 @@ function Plan(props: { sessionID: string }) {
   )
 }
 
+// The Rex apps attached to the session this TUI runs in (REX_BLOCK names its pane), as the Claude statusline
+// shows them; the TUI is the terminal's own process, so it has the pane's environment. Absent outside Rex.
+const REX_BIN = [`${process.env.HOME}/.local/bin/rex`, `${process.env.HOME}/.local/share/rex/bin/rex`].find(p => existsSync(p)) ?? 'rex'
+const REX_POLL_MS = 5000
+const [rexApps, setRexApps] = createSignal<string[]>([])
+async function readRexApps() {
+  const apps = await collectRexApps(io, process.env.REX_BLOCK ?? '', REX_BIN)
+  if (apps.join() !== rexApps().join()) setRexApps(apps)
+}
+
 function GitLine(props: { sessionID: string }) {
   const context = usePlugin()
   const color = useColor()
@@ -681,13 +691,15 @@ function GitLine(props: { sessionID: string }) {
   const line = createMemo(() => {
     const cwd = dir()
     const c = collected()?.()
-    if (!cwd || !c) return []
+    const rex = rexDisplay(rexApps())
+    if (!cwd || !c) return rex ? segments(rex) : []
     const none: Limit = { pct: -1, resets: '' }
     const state: State = {
       model: '', effort: '', cost: 0, ctxPct: 0, ctxCurrent: 0, ctxCacheRead: 0, rate5h: none, rate7d: none,
       cwd, git: c.git, baseRef: c.baseRef, branchDiff: c.branchDiff, pr: c.pr, ci: c.ci, nodeApps: [],
     }
-    const text = line2(state, { cols: cols(), oneLine: true, osc8: true, hideModelRegex: '', now: Math.floor(Date.now() / 1000) })
+    const git = line2(state, { cols: cols(), oneLine: true, osc8: true, hideModelRegex: '', now: Math.floor(Date.now() / 1000) })
+    const text = [rex, git].filter(Boolean).join(' ')
     return text ? segments(fitLine(text, cols())) : []
   })
 
@@ -713,12 +725,15 @@ export default Plugin.define({
   setup(context) {
     void readUsage()
     const timer = setInterval(() => void readUsage(), LIMITS_POLL_MS)
+    void readRexApps()
+    const rexTimer = process.env.REX_BLOCK ? setInterval(() => void readRexApps(), REX_POLL_MS) : undefined
     // Prepended so it takes the place of the built-in opencode.sidebar.context, which cli.json turns off.
     const sidebar = context.ui.slot({ prepend: 'sidebar.content', render: ({ sessionID }) => <Sidebar sessionID={sessionID} /> })
     const footer = context.ui.slot({ append: 'sidebar.footer', render: ({ sessionID }) => <Plan sessionID={sessionID} /> })
     const composer = context.ui.slot({ append: 'session.composer.top', render: ({ sessionID }) => <GitLine sessionID={sessionID} /> })
     return () => {
       clearInterval(timer)
+      clearInterval(rexTimer)
       sidebar()
       footer()
       composer()

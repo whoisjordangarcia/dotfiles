@@ -67,6 +67,9 @@ errors=""
 # (and inside tmux the statusline recovers the var from the tmux environment,
 # so unsetting it alone isn't enough — TMUX has to go too).
 unset SSH_CONNECTION TMUX
+# Inside Rex the line leads with the attached apps' icons (📱🪟…), read from the rex server; the Rex
+# test feeds them through the mod's state instead.
+unset REX_BLOCK
 
 # ─── Helpers ────────────────────────────────────────────────────────
 # Strips SGR color codes AND OSC 8 hyperlink wrappers (\e]8;;url\a … \e]8;;\a). Meter cells █/░ become ▰/▱,

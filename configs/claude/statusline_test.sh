@@ -401,5 +401,19 @@ t_worktree_false_positive() {
 }
 section t_worktree_false_positive
 
+t_rex_apps() {
+  printf "\n\033[0;35m━━━ Rex Apps ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+  mkdir -p "$STATUSLINE_TMPDIR/statusline-mod"
+  # Rex: the mod's state names the platforms of the apps attached to the session; line 1 leads with one icon each.
+  printf '{"cwd":"/tmp","rex":["ios","windows","macos","linux"]}' >"$STATUSLINE_TMPDIR/statusline-mod/test-rex.state"
+  INPUT_REX='{"model":{"display_name":"Claude Opus 4.6"},"cost":{"total_cost_usd":0.10,"total_duration_ms":30000},"session_id":"test-rex","cwd":"/tmp","context_window":{"context_window_size":200000,"used_percentage":3}}'
+  out=$(run_statusline_plain "$INPUT_REX")
+  assert_contains "Rex: line 1 leads with an icon per attached app" "$(echo "$out" | head -1)" "📱🪟💻🐧 "
+  printf '{"cwd":"/tmp","rex":[]}' >"$STATUSLINE_TMPDIR/statusline-mod/test-rex.state"
+  assert_not_contains "Rex: no apps, no icons" "$(run_statusline_plain "$INPUT_REX")" "📱"
+  rm -f "$STATUSLINE_TMPDIR/statusline-mod/test-rex.state"
+}
+section t_rex_apps
+
 run_sections
 finish

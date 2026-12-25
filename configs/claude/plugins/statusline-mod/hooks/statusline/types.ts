@@ -57,10 +57,12 @@ export type State = {
   /** "name:port" entries. */
   nodeApps: string[]
   speed?: Speed
+  /** Platforms of the Rex apps attached to this session (`collectRexApps`); absent outside Rex. */
+  rex?: string[]
 }
 
 /** What the mod collects for the statusLine command; `cwd` is the directory it was collected in. */
-export type Shared = Pick<State, 'cwd' | 'git' | 'baseRef' | 'branchDiff' | 'pr' | 'ci' | 'nodeApps' | 'speed'> & { osc8?: boolean }
+export type Shared = Pick<State, 'cwd' | 'git' | 'baseRef' | 'branchDiff' | 'pr' | 'ci' | 'nodeApps' | 'speed' | 'rex'> & { osc8?: boolean }
 
 export type Opts = {
   /** 0 = unknown: nothing is shed or clamped. */

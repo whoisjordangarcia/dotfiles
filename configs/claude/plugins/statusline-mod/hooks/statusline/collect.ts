@@ -26,6 +26,19 @@ export function osc8Supported(v: TermVars, tmuxClientTerm: string) {
   )
 }
 
+/** Platforms of the Rex apps (ios, macos, windows, linux…) attached to the session holding `block`, once
+ * each in the order they connected; empty outside Rex. `--autostart=false`: a status line must never start a server. */
+export async function collectRexApps(io: Io, block: string, rex = 'rex'): Promise<string[]> {
+  if (!block) return []
+  const r = await io.run([rex, '--autostart=false', '--timeout', '2s', 'client', 'ls', '-s', block, '--json'])
+  try {
+    const clients: { info?: { kind?: string; platform?: string }; connection_state?: string }[] = JSON.parse(r.stdout).clients ?? []
+    return [...new Set(clients.filter(c => c.info?.kind === 'app' && c.connection_state === 'connected').map(c => c.info?.platform ?? '').filter(Boolean))]
+  } catch {
+    return []
+  }
+}
+
 /** " N files changed, A insertions(+), D deletions(-)": any count may be absent. */
 function shortstat(text: string): Diff {
   const n = (re: RegExp) => Number(text.match(re)?.[1] ?? 0)
