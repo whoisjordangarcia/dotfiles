@@ -1,0 +1,45 @@
+name: rex
+version: 0.1.0
+manifest_version: 2
+description: "Start, list, read and continue Claude Code sessions in Rex on your machines, through the rex CLI (no ssh)."
+author: Jordan Garcia
+license: MIT
+tags: [rex, claude-code, remote]
+provides_tools:
+  - rex_hosts
+  - rex_list_agents
+  - rex_start_claude
+  - rex_read
+  - rex_send
+  - rex_wait
+config_schema:
+  default_host:
+    type: str
+    default: ""
+    label: Default host
+    description: "Rex host label to use when a tool call names none (e.g. mac-mini). Empty = the rex server on this machine."
+  allowed_hosts:
+    type: list
+    default: []
+    description: "If set, only these host labels may be used. Empty = any host rex knows."
+  default_cwd:
+    type: str
+    default: "~"
+    label: Default directory
+    description: "Where rex_start_claude starts Claude when no cwd is given (on the target machine; ~ is that machine's home)."
+  claude_command:
+    type: list
+    default: ["claude"]
+    description: "Command that starts Claude Code on the target, e.g. [claude, --permission-mode, acceptEdits]. The model cannot change it."
+  allow_any_block:
+    type: bool
+    default: false
+    description: "Let rex_send type into blocks that are not running Claude Code (e.g. a shell). Off: only Claude Code blocks."
+  rex_path:
+    type: str
+    default: rex
+    description: "Path to the rex binary if it is not on PATH."
+  command_timeout:
+    type: int
+    default: 30
+    description: "Seconds before a single rex call is abandoned."
