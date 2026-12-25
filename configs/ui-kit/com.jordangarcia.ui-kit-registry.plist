@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jordangarcia.ui-kit-registry</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>-c</string>
+    <string>source "$HOME/.zshrc-modules/.zshrc.sec" &amp;&amp; exec "$HOME/.bun/bin/bun" "$HOME/dev/ui-kit/scripts/serve.ts"</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/jordangarcia/dev/ui-kit</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>UI_KIT_HOST</key>
+    <string>0.0.0.0</string>
+    <key>UI_KIT_PORT</key>
+    <string>4173</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/jordangarcia/Library/Logs/ui-kit-registry.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/jordangarcia/Library/Logs/ui-kit-registry.err.log</string>
+</dict>
+</plist>
