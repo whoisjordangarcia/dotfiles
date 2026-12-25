@@ -1,0 +1,50 @@
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "theme": {
+    "name": "rex",
+    "mode": "system"
+  },
+  "keybinds": {
+    "input.submit": "return,ctrl+s"
+  },
+  "diffs": {
+    "wrap": "word",
+    "view": "auto"
+  },
+  "session": {
+    "sidebar": "auto",
+    "scrollbar": true,
+    "thinking": "show",
+    "markdown": "rendered",
+    "grouping": "auto",
+    "image_preview": true,
+    "tps": true
+  },
+  "animations": true,
+  "tabs": {
+    "scope": "cwd",
+    "layout": "horizontal",
+    "indicators": "status",
+    "mode": "off"
+  },
+  "scroll": {
+    "acceleration": true
+  },
+  "attention": {
+    "enabled": true,
+    "sound": true,
+    "notifications": true
+  },
+  "terminal": {
+    "title": true
+  },
+  "mini": {
+    "thinking": "show",
+    "tools": "hide",
+    "shell_output": "hide",
+    "turn_summary": "show",
+    "footer": "show",
+    "mono": false,
+    "work_spinner": "block-soft-slide"
+  }
+}
