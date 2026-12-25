@@ -77,6 +77,15 @@ if [ "$DOT_ENV" = "personal" ]; then
 	else
 		debug "Tavily MCP already registered"
 	fi
+	# UI Kit (local registry + catalog/source/recipes). Literal ${UI_KIT_LICENSE_KEY}: expanded by Claude Code at
+	# launch from the env .zshrc.sec exports, so the key never lands in ~/.claude.json.
+	if ! claude mcp get ui-kit &>/dev/null; then
+		claude mcp add-json --scope user ui-kit \
+			'{"command":"bun","args":["/Users/jordangarcia/dev/ui-kit/mcp/server.ts"],"env":{"UI_KIT_REGISTRY_URL":"http://localhost:4173","UI_KIT_LICENSE_KEY":"${UI_KIT_LICENSE_KEY}"}}'
+		success "Registered ui-kit MCP"
+	else
+		debug "ui-kit MCP already registered"
+	fi
 	# Tally (self-hosted analytics). Literal ${TALLY_MCP_TOKEN}: expanded by Claude Code at launch from the
 	# env .zshrc.personal exports (read from ~/.config/tally/mcp-token), so the token never lands in ~/.claude.json.
 	if ! claude mcp get tally &>/dev/null; then
@@ -85,6 +94,24 @@ if [ "$DOT_ENV" = "personal" ]; then
 		success "Registered Tally MCP"
 	else
 		debug "Tally MCP already registered"
+	fi
+	# tingz (self-hosted task server). Literal ${TINGZ_TOKEN}: expanded by Claude Code at launch from the env
+	# .zshrc-sec export (read from ~/.config/tingz/mcp.token), so the token never lands in ~/.claude.json.
+	if ! claude mcp get tingz &>/dev/null; then
+		claude mcp add-json --scope user tingz \
+			'{"type":"http","url":"https://tingz.baese.casa/mcp","headers":{"Authorization":"Bearer ${TINGZ_TOKEN}"}}'
+		success "Registered tingz MCP"
+	else
+		debug "tingz MCP already registered"
+	fi
+	# rea2: headless Ghidra + REA in a Proxmox container, over SSH stdio (`rea` is the local one). The host is read from the untracked
+	# ~/.config/ghidra-mcp/host, so the address stays out of this repo (see bin/ghidra-mcp).
+	if ! claude mcp get rea2 &>/dev/null; then
+		claude mcp add-json --scope user rea2 \
+			'{"command":"sh","args":["-c","exec \"$HOME/dev/dotfiles/bin/ghidra-mcp\""]}'
+		success "Registered rea2 MCP"
+	else
+		debug "rea2 MCP already registered"
 	fi
 	# Grafana (Proxmox VM) — long-range Tally queries against the nightly SQLite copy. Official mcp/grafana image over
 	# stdio; ${GRAFANA_MCP_TOKEN} comes from .zshrc.personal (read from ~/.config/tally/grafana-mcp-token).
