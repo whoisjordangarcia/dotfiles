@@ -19,6 +19,9 @@ alias claude-otel="CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=console OTE
 alias colo="codex --dangerously-bypass-approvals-and-sandbox"
 alias oc="opencode"
 alias om="opencode mini"
+# Mini prints the transcript into the terminal, so Rex's native scrollback, search and selection
+# work (the full TUI repaints its own screen and takes the wheel).
+alias ocmini="opencode mini"
 alias update-claude="curl -fsSL https://claude.ai/install.sh | bash"
 # Point each harness's global memory at the one canonical file
 # (configs/agents/AGENTS.md) via symlinks; `--check` reports broken links without writing
