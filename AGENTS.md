@@ -53,6 +53,7 @@ every commit (enabled by `script/git/setup.sh`).
 | `bin/dot`, any `script/*_components.sh` | `bash script/dot_test.sh` (also pins system detection and that every listed component has a `setup.sh`) |
 | `script/git/setup.sh`, `configs/git/.gitconfig.template` | `bash script/git/setup_test.sh` |
 | `script/skills/setup.sh`, `script/agents/setup.sh` | `bash script/skills/setup_test.sh` |
+| `configs/dev-cap/`, `configs/agent-screens/` | `bash script/dev-cap/dev_cap_test.sh`, `bash script/agent-screens/desktop_mcp_test.sh` |
 | `bin/wt` (worktree tool) | `bash bin/wt_test.sh` |
 | `configs/backup-exclusions/paths.sh`, `script/backup-exclusions/` | `bash script/backup-exclusions/mac/setup_test.sh` |
 | `script/windows_*`, `.gitattributes`, `detect_system` in `bin/dot` | `bash script/windows_test.sh` |

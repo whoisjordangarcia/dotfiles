@@ -18,7 +18,14 @@ sudo apt-get install -y \
 	wget \
 	unzip \
 	gpg \
-	build-essential
+	build-essential \
+	fd-find \
+	ffmpeg \
+	sqlite3
+
+# Debian and Ubuntu call it fdfind; agents and scripts expect fd.
+mkdir -p "$HOME/.local/bin"
+ln -sfn /usr/bin/fdfind "$HOME/.local/bin/fd"
 
 # ── Neovim (unstable PPA for treesitter support) ───────────────────
 if ! command -v nvim &>/dev/null; then
@@ -91,6 +98,21 @@ if ! command -v zoxide &>/dev/null; then
 	curl -sS https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh | bash
 else
 	info "zoxide already installed"
+fi
+
+# ── ast-grep (search and rewrite code by structure) ───────────────
+# Not in apt. Only the ast-grep binary: its short name, sg, would shadow the system's sg.
+AST_GREP_VERSION=0.51.4
+if [[ "$(ast-grep --version 2>/dev/null || true)" != "ast-grep $AST_GREP_VERSION" ]]; then
+	step "Installing ast-grep $AST_GREP_VERSION"
+	ast_grep_tmp=$(mktemp -d)
+	curl -fsSLo "$ast_grep_tmp/ast-grep.zip" \
+		"https://github.com/ast-grep/ast-grep/releases/download/$AST_GREP_VERSION/app-$(uname -m)-unknown-linux-gnu.zip"
+	unzip -q "$ast_grep_tmp/ast-grep.zip" ast-grep -d "$ast_grep_tmp"
+	install -m 755 "$ast_grep_tmp/ast-grep" "$HOME/.local/bin/ast-grep"
+	rm -rf "$ast_grep_tmp"
+else
+	info "ast-grep already installed"
 fi
 
 success "Server packages installed"
