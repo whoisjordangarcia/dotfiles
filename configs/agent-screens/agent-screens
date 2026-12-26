@@ -1,0 +1,252 @@
+#!/usr/bin/python3
+"""Agent screens: a private X display per agent session, with its own mouse, keyboard and browser profile.
+Adapted from t3os (MIT, see LICENSE-t3os).
+
+desktop_mcp.py, one per agent session, opens a connection to this daemon and asks for a screen. The screen lives as
+long as that connection, so it goes away when the session ends, crashes or is killed. Everything the daemon starts for
+screen N runs in agent-screen-N.slice, which has the memory cap and stops as one.
+
+  agent-screens daemon   run the daemon (agent-screens.service does this)
+  agent-screens list     live screens: number, display, label
+"""
+
+import contextlib
+import ctypes
+import json
+import os
+import shutil
+import signal
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+
+RUN = f"/run/user/{os.getuid()}/agent-screens"
+SOCK = f"{RUN}/ctl.sock"
+HOME = os.path.expanduser("~")
+CACHE = f"{HOME}/.cache/agent-screens"
+PASSWORD = f"{HOME}/.config/tigervnc/passwd"
+MAX = int(os.environ.get("AGENT_SCREENS_MAX", "2"))  # tokens.cfg lists the ports for the viewer
+
+
+def display(n: int) -> str:
+    return f":{100 + n}"
+
+
+def port(n: int) -> int:
+    return 5910 + n
+
+
+def x_socket(n: int) -> str:
+    return f"/tmp/.X11-unix/X{100 + n}"
+
+
+def in_screen(n: int, *argv: str, cwd: str | None = None, unit: str | None = None) -> None:
+    """Starts argv on screen n, inside its slice."""
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no",
+                    f"--slice=agent-screen-{n}.slice", "-E", f"DISPLAY={display(n)}",
+                    *([f"--working-directory={cwd}"] if cwd else []), *([f"--unit={unit}"] if unit else []),
+                    "--", *argv], check=True)
+
+
+def des(key: bytes, data: bytes, encrypt: bool) -> bytes:
+    """DES as VNC passwords use it, with the bits of each key byte reversed."""
+    crypto = ctypes.CDLL("libcrypto.so.3")
+    crypto.EVP_CIPHER_CTX_new.restype = crypto.EVP_des_ede3_ecb.restype = ctypes.c_void_p
+    context, cipher = ctypes.c_void_p(crypto.EVP_CIPHER_CTX_new()), ctypes.c_void_p(crypto.EVP_des_ede3_ecb())
+    key = bytes(int(f"{byte:08b}"[::-1], 2) for byte in key) * 3
+    out, size = ctypes.create_string_buffer(len(data) + 8), ctypes.c_int()
+    try:
+        if not (crypto.EVP_CipherInit_ex(context, cipher, None, key, None, int(encrypt))
+                and crypto.EVP_CIPHER_CTX_set_padding(context, 0)
+                and crypto.EVP_CipherUpdate(context, out, ctypes.byref(size), data, len(data))):
+            raise ValueError("OpenSSL cannot do DES")
+    finally:
+        crypto.EVP_CIPHER_CTX_free(context)
+    return out.raw[:size.value]
+
+
+def keep_awake(n: int) -> None:
+    """Stays connected to screen n and never asks for a picture. With no viewer, Xvnc draws 1 frame per second, so an
+    app that waits for each frame looks frozen."""
+    try:
+        with open(PASSWORD, "rb") as f:
+            password = des(bytes([23, 82, 107, 6, 35, 78, 88, 7]), f.read(8), encrypt=False)
+        with socket.create_connection(("127.0.0.1", port(n))) as conn, conn.makefile("rb") as server:
+            server.read(12)
+            conn.sendall(b"RFB 003.008\n")
+            server.read(server.read(1)[0])
+            conn.sendall(b"\x02")  # VncAuth
+            conn.sendall(des(password, server.read(16), encrypt=True))
+            if any(server.read(4)):
+                raise ValueError("wrong VNC password")  # no retry: Xvnc would lock out real viewers too
+            conn.sendall(b"\x01")  # share the screen
+            with contextlib.suppress(ConnectionError):
+                while conn.recv(65536):
+                    pass
+    except (OSError, ValueError, IndexError) as error:
+        print(f"screen {n}: {error}, so it is slow with no viewer", file=sys.stderr, flush=True)
+
+
+def strays(n: int) -> dict[int, str]:
+    """This user's processes outside screen n's slice that use its display: pid -> start time. An agent starts these
+    from its own shell with DISPLAY set."""
+    want = {f"DISPLAY={display(n)}".encode(), f"DISPLAY={display(n)}.0".encode()}
+    found = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                if want.isdisjoint(f.read().split(b"\0")):
+                    continue
+            with open(f"/proc/{pid}/cgroup") as f:
+                if f"/agent-screen-{n}.slice/" in f.read():
+                    continue
+            with open(f"/proc/{pid}/stat") as f:
+                found[int(pid)] = f.read().rsplit(")", 1)[1].split()[19]
+        except OSError:
+            continue
+    return found
+
+
+def signal_if_same(pid: int, started: str, sig: int) -> None:
+    """The pidfd pins the process, so a reused pid never gets the signal."""
+    try:
+        fd = os.pidfd_open(pid)
+    except OSError:
+        return
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            if f.read().rsplit(")", 1)[1].split()[19] == started:
+                signal.pidfd_send_signal(fd, sig)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def sweep(n: int) -> None:
+    """Stops apps started from a shell on screen n, so they never reach the next session that gets this number."""
+    deadline = time.monotonic() + 3
+    asked: dict[int, str] = {}
+    while procs := strays(n):
+        late = time.monotonic() > deadline
+        for pid, started in procs.items():
+            if late or asked.get(pid) != started:
+                signal_if_same(pid, started, signal.SIGKILL if late else signal.SIGTERM)
+        asked.update(procs)
+        if late:
+            return
+        time.sleep(0.1)
+
+
+class Screens:
+    def __init__(self) -> None:
+        self.live: dict[int, str] = {}  # number -> label
+        self.lock = threading.Lock()
+
+    def create(self, label: str) -> int:
+        with self.lock:
+            n = next((n for n in range(1, MAX + 1) if n not in self.live), None)
+            if n is None:
+                raise RuntimeError(f"all {MAX} screens are in use ({', '.join(self.live.values())}). Work headless, or "
+                                   "try again later. Do not stop another session's screen.")
+            self.live[n] = label
+        try:
+            self.start(n)
+        except Exception:
+            self.destroy(n)
+            raise
+        return n
+
+    def start(self, n: int) -> None:
+        in_screen(n, "Xvnc", display(n), "-geometry", "1440x900", "-depth", "24", "-localhost", "-rfbport", str(port(n)),
+                  "-SecurityTypes", "VncAuth", "-PasswordFile", PASSWORD, "-AlwaysShared", "-desktop", f"Agent screen {n}")
+        for _ in range(100):
+            if os.path.exists(x_socket(n)):
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("the X server did not start")
+        threading.Thread(target=keep_awake, args=(n,), daemon=True).start()
+        in_screen(n, "openbox", "--config-file", f"{HOME}/.config/agent-screens/openbox.xml")
+
+    def destroy(self, n: int) -> None:
+        sweep(n)  # before the X server, and before n is free
+        subprocess.run(["systemctl", "--user", "stop", f"agent-screen-{n}.slice"], capture_output=True)
+        shutil.rmtree(f"{CACHE}/{n}", ignore_errors=True)  # its browser profile
+        with contextlib.suppress(OSError):
+            os.remove(x_socket(n))
+        with self.lock:
+            self.live.pop(n, None)
+
+
+SCREENS = Screens()
+
+
+class Session(socketserver.StreamRequestHandler):
+    """One connection per agent session. Its screen goes with the connection."""
+
+    def handle(self) -> None:
+        n = None
+        try:
+            for line in self.rfile:
+                try:
+                    req = json.loads(line)
+                    if req["op"] == "create" and n is None:
+                        n = SCREENS.create(str(req.get("label", "agent")))
+                        reply = {"n": n, "display": display(n)}
+                    elif req["op"] == "run" and n is not None:
+                        in_screen(n, *req["argv"], cwd=req.get("cwd"), unit=req.get("unit"))
+                        reply = {"ok": True}
+                    elif req["op"] == "list":
+                        reply = {"screens": {str(k): v for k, v in sorted(SCREENS.live.items())}}
+                    else:
+                        reply = {"error": f"bad request {req['op']}"}
+                except Exception as error:  # tell the caller, keep the session
+                    reply = {"error": str(error)}
+                self.wfile.write((json.dumps(reply) + "\n").encode())
+        except OSError:
+            pass
+        finally:
+            if n is not None:
+                SCREENS.destroy(n)
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def daemon() -> None:
+    os.makedirs(RUN, mode=0o700, exist_ok=True)
+    for n in range(1, MAX + 1):  # left over from a daemon that crashed
+        SCREENS.destroy(n)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(SOCK)
+    with Server(SOCK, Session) as server:
+        os.chmod(SOCK, 0o600)
+        server.serve_forever()
+
+
+def show() -> None:
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.connect(SOCK)
+        conn.sendall(b'{"op": "list"}\n')
+        screens = json.loads(conn.makefile().readline())["screens"]
+    for n, label in screens.items():
+        print(f"{n}\t{display(int(n))}\t{label}")
+    if not screens:
+        print("no screens")
+
+
+if __name__ == "__main__":
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if command == "daemon":
+        daemon()
+    elif command == "list":
+        show()
+    else:
+        sys.exit(__doc__)

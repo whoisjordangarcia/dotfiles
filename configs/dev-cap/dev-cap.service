@@ -1,0 +1,11 @@
+[Unit]
+Description=Memory caps for dev servers started by agents (dev-cap)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/bin/dev-cap watch
+Restart=always
+RestartSec=5
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target
