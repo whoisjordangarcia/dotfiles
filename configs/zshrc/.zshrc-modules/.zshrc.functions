@@ -568,3 +568,20 @@ sshls() {
     { next }
   ' "$f"
 }
+
+# claude update — on Omarchy, Claude Code is the pacman package claude-code, and
+# its /usr/bin/claude wrapper exports DISABLE_UPDATES=1 (a self-update can't
+# replace a root-owned file pacman tracks), so `claude update` only prints
+# "Updates are disabled by your administrator". Hand that one subcommand to
+# `omarchy update` (a full system update: direct `pacman -Syu` is blocked by
+# Omarchy's guard hook). Anywhere else (macOS, a native install) it passes through.
+claude() {
+  if [[ "${1:-}" == (update|upgrade) && -x /usr/bin/omarchy-update ]] &&
+     pacman -Qqo /usr/bin/claude &>/dev/null; then
+    print -P "%F{yellow}claude-code is a pacman package here — updating via omarchy update%f"
+    shift
+    omarchy-update "$@"
+    return
+  fi
+  command claude "$@"
+}

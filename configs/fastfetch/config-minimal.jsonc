@@ -26,18 +26,54 @@
     },
     {
       "type": "os",
-      "key": "  ",
+      "key": "  OS ",
       "keyColor": "blue"
     },
     {
       "type": "shell",
-      "key": " 󰆍 ",
+      "key": " 󰆍 SH  ",
       "keyColor": "magenta"
     },
     {
       "type": "uptime",
-      "key": " 󰅐 ",
+      "key": " 󰅐 UP  ",
       "keyColor": "green"
+    },
+    {
+      "type": "cpuusage",
+      "key": " 󰻠 CPU ",
+      "keyColor": "red"
+    },
+    {
+      "type": "command",
+      "key": " 󰔏 CORE",
+      "keyColor": "red",
+      "text": "sh ~/.config/fastfetch/stats.sh cores"
+    },
+    {
+      "type": "command",
+      "key": " 󰍛 RAM ",
+      "keyColor": "yellow",
+      "text": "sh ~/.config/fastfetch/stats.sh ram"
+    },
+    {
+      "type": "disk",
+      "key": " 󰋊 DISK",
+      "keyColor": "yellow",
+      "folders": "/",
+      "format": "{size-used}/{size-total} ({size-percentage})"
+    },
+    {
+      "type": "battery",
+      "key": " 󰁹 BAT ",
+      "keyColor": "green",
+      "temp": true
+    },
+    {
+      "type": "command",
+      "key": " 󰈐 FAN ",
+      "keyColor": "cyan",
+      "text": "sh ~/.config/fastfetch/stats.sh fans"
     },
     {
       "type": "separator",

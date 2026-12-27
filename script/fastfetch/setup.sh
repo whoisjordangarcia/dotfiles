@@ -23,3 +23,5 @@ else
 	link_file "$DOTFILES_ROOT/configs/fastfetch/config.jsonc" "$HOME/.config/fastfetch/config.jsonc"
 	link_file "$DOTFILES_ROOT/configs/fastfetch/config-minimal.jsonc" "$HOME/.config/fastfetch/config-minimal.jsonc"
 fi
+# Helper both configs call for per-core temps, RAM + temp and fan speeds
+link_file "$DOTFILES_ROOT/configs/fastfetch/stats.sh" "$HOME/.config/fastfetch/stats.sh"

@@ -6,6 +6,7 @@
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
     "DISABLE_ERROR_REPORTING": "1",
     "DISABLE_FEEDBACK_COMMAND": "1",
+    "DISABLE_INSTALLATION_CHECKS": "1",
     "DISABLE_TELEMETRY": "1",
     "IMPECCABLE_NO_TELEMETRY": "1"
   },
@@ -164,7 +165,7 @@
   "effortLevel": "medium",
   "modelSettings": {
     "claude-opus-5-5": {
-      "effortLevel": "medium",
+      "effortLevel": "high",
       "autoCompactWindow": 1000000
     },
     "claude-sonnet-5-5": {
@@ -176,6 +177,10 @@
     },
     "claude-haiku-5-5": {
       "autoCompactWindow": 1000000
+    },
+    "claude-opus-5-6": {
+      "effortLevel": "medium",
+      "autoCompactWindow": 800000
     }
   },
   "pluginConfigs": {
@@ -201,6 +206,10 @@
   "skipAutoPermissionPrompt": true,
   "useAutoModeDuringPlan": true,
   "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Merging a pull request (gh pr merge) in any repo other than whoisjordangarcia/trythefit, tally, sahgoodgroup, zahraqayoom, personal-website-nextjs or brandmyframework, or without naming the repo with -R"
+    ],
     "environment": [
       "$defaults",
       "Machine: the user's personal macOS laptop; repos under ~/dev are the user's own projects",
@@ -208,10 +217,6 @@
       "~/dev/dotfiles (whoisjordangarcia/dotfiles) is PUBLIC: committing or pushing secrets, tokens, private keys, real IP addresses or hostnames there is never acceptable",
       "Sensitive remote targets: any host, namespace or container whose name carries prod or production as a whole word",
       "curl and other HTTP requests to localhost / loopback addresses are routine local development"
-    ],
-    "soft_deny": [
-      "$defaults",
-      "Merging a pull request (gh pr merge) in any repo other than whoisjordangarcia/trythefit, tally, sahgoodgroup, zahraqayoom, personal-website-nextjs or brandmyframework, or without naming the repo with -R"
     ]
   },
   "voiceEnabled": true
