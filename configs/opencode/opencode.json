@@ -79,9 +79,9 @@
         "dry_multiplier": 0
       },
       "models": {
-        "qwen": {
-          "modelID": "qwen",
-          "name": "qwen - base, best agent, 128K, medium effort",
+        "qwen4": {
+          "modelID": "qwen4",
+          "name": "qwen4 - Qwen4-35B-A3B, best agent, 256K, high effort",
           "capabilities": {
             "tools": true,
             "input": [
@@ -92,8 +92,8 @@
             ]
           },
           "limit": {
-            "context": 131072,
-            "output": 16384
+            "context": 262144,
+            "output": 32768
           },
           "body": {
             "temperature": 1.0,
@@ -101,12 +101,12 @@
             "top_k": 20,
             "min_p": 0,
             "presence_penalty": 0,
-            "reasoning_effort": "medium"
+            "reasoning_effort": "high"
           }
         },
-        "qwen-xhigh": {
-          "modelID": "qwen-xhigh",
-          "name": "qwen-xhigh - base, best agent, 128K, xhigh effort",
+        "qwen4-xhigh": {
+          "modelID": "qwen4-xhigh",
+          "name": "qwen4-xhigh - Qwen4-35B-A3B, 256K, xhigh effort",
           "capabilities": {
             "tools": true,
             "input": [
@@ -117,7 +117,7 @@
             ]
           },
           "limit": {
-            "context": 131072,
+            "context": 262144,
             "output": 32768
           },
           "body": {
@@ -129,9 +129,9 @@
             "reasoning_effort": "xhigh"
           }
         },
-        "heretic": {
-          "modelID": "heretic",
-          "name": "heretic - uncensored, 128K, medium effort",
+        "qwen4-heretic": {
+          "modelID": "qwen4-heretic",
+          "name": "qwen4-heretic - Qwen4-35B-A3B uncensored, 256K, high effort",
           "capabilities": {
             "tools": true,
             "input": [
@@ -142,32 +142,7 @@
             ]
           },
           "limit": {
-            "context": 131072,
-            "output": 16384
-          },
-          "body": {
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 0,
-            "reasoning_effort": "medium"
-          }
-        },
-        "heretic-xhigh": {
-          "modelID": "heretic-xhigh",
-          "name": "heretic-xhigh - uncensored, 128K, xhigh effort",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 131072,
+            "context": 262144,
             "output": 32768
           },
           "body": {
@@ -176,132 +151,7 @@
             "top_k": 20,
             "min_p": 0,
             "presence_penalty": 0,
-            "reasoning_effort": "xhigh"
-          }
-        },
-        "coletti": {
-          "modelID": "coletti",
-          "name": "coletti - uncensored, fast, 112K, medium effort",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 114688,
-            "output": 8192
-          },
-          "body": {
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 0,
-            "reasoning_effort": "medium"
-          }
-        },
-        "coletti-xhigh": {
-          "modelID": "coletti-xhigh",
-          "name": "coletti-xhigh - uncensored, 112K, xhigh effort",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 114688,
-            "output": 32768
-          },
-          "body": {
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 0,
-            "reasoning_effort": "xhigh"
-          }
-        },
-        "obliterated": {
-          "modelID": "obliterated",
-          "name": "obliterated - uncensored, 112K, medium effort",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 114688,
-            "output": 8192
-          },
-          "body": {
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 0,
-            "reasoning_effort": "medium"
-          }
-        },
-        "huihui": {
-          "modelID": "huihui",
-          "name": "huihui - balanced, uncensored, 64K, no thinking",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 65536,
-            "output": 8192
-          },
-          "body": {
-            "temperature": 0.7,
-            "top_p": 0.8,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 1.5,
-            "reasoning_effort": "medium"
-          }
-        },
-        "hauhau": {
-          "modelID": "hauhau",
-          "name": "hauhau - lightweight, uncensored, 64K, no thinking",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 65536,
-            "output": 8192
-          },
-          "body": {
-            "temperature": 0.7,
-            "top_p": 0.8,
-            "top_k": 20,
-            "min_p": 0,
-            "presence_penalty": 1.5,
-            "reasoning_effort": "medium"
+            "reasoning_effort": "high"
           }
         }
       }
@@ -544,6 +394,15 @@
         "environment": {
           "GHIDRA_INSTALL_DIR": "/opt/ghidra"
         },
+        "disabled": false
+      },
+      "rea2": {
+        "type": "local",
+        "command": [
+          "sh",
+          "-c",
+          "exec \"$HOME/dev/dotfiles/bin/ghidra-mcp\""
+        ],
         "disabled": false
       },
       "browse": {
