@@ -274,26 +274,39 @@ anything readable from the source stays in the source. Sections, in order:
 
 ## Pull requests: show it works
 
-Every repo ships `.github/pull_request_template.md`. A PR proves the change works, not just that it compiles:
+Every repo ships `.github/pull_request_template.md`, **copied from TryTheFit**. A PR proves the change works, not just that it
+compiles:
 
 ```markdown
 <!-- The PR title becomes the changelog line: "feat: ..." or "fix: ...", in plain words. -->
 
-## What changed
-- 
+## What
 
-## Screenshots
-<!-- Required for any change a user can see. Same page, same viewport, before and after. Delete only if nothing visible changed. -->
+<!-- What changes for users or developers, and why. -->
+
+## Before and after
+
+<!-- Required for any visible change: the same page, screen size and state, before and after. Write "No visible change" otherwise. -->
+
 | Before | After |
-| --- | --- |
-| ![before](url) | ![after](url) |
+| ------ | ----- |
+|        |       |
 
-## Test plan
-- [ ] `bun run prepr` (format, lint, knip, typecheck, build, worker size, e2e)
-- [ ] Checked in the running app (local or preview): <what was clicked and seen>
-- [ ] Runbook steps followed, if this touches deploy, data or config: <runbook>
+## Checks
+
+- [ ] `bun run prepr` passes
+
+## To confirm
+
+<!-- Open questions, risks or follow-ups. Delete if there are none. -->
 ```
 
+- **Change only what doesn't fit the repo:** the check commands (a Rust repo lists its `cargo test`, `clippy` and `fmt`
+  commands instead of `bun run prepr`), and the title comment when there is no changelog ("becomes the commit on main").
+- **"Before and after" holds real screenshots** for any visible change: `| ![before](url) | ![after](url) |`, one row per
+  page or screen size. Otherwise replace the table with "No visible change".
+- **Existing repo without the template:** add it in its own small PR. GitHub only fills it in once it is on the default
+  branch.
 - **Screenshots come from the running app**, never a mockup: "before" from `main` (a temporary worktree at
   `origin/main`, or production), "after" from the branch. Same route, viewport and theme; add a mobile pair (390 px wide)
   when the layout can change. Capture with `browse` (`browse navigate <url>` → tab id, `browse emulate` for the viewport, `browse screenshot --tab <id> --fullPage --scale device --path <file>`; the `show-image` skill has the full sequence).
@@ -302,7 +315,7 @@ Every repo ships `.github/pull_request_template.md`. A PR proves the change work
 - **Hosting the images:** GitHub has no API for PR attachments. Push them to an orphan `pr-assets` branch
   (`pr-<number>/before.png`) and embed `https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/after.png?raw=true`.
   Never commit screenshots to the feature branch.
-- Agents tick a test-plan box only for what they actually ran; anything left unchecked is named in the PR.
+- Agents tick a Checks box only for what they actually ran; anything left unchecked is named in the PR.
 
 ## Runbooks
 
@@ -422,7 +435,7 @@ declared in `wrangler.jsonc` (`vars`) and set with `wrangler secret put`; the de
 
 1. Copy, per shape:
    - **Every shape**, from TryTheFit: `.oxlintrc.json` (then pick the base), `oxfmt.config.ts`, `bunfig.toml`,
-     `knip.json`, `.githooks/`, `scripts/{prepr,deploy-preflight,worker-size}.sh`, `.nvmrc`, `utils/safe-redirect.ts`,
+     `knip.json`, `.githooks/`, `.github/pull_request_template.md`, `scripts/{prepr,deploy-preflight,worker-size}.sh`, `.nvmrc`, `utils/safe-redirect.ts`,
      the `"packageManager"`, `"prepare"` (per-worktree form) and script entries in `package.json`. Then the files in
      Releases above, starting the changelog at `0.1.0`; title the PR that goes live `feat!: …`, which makes it `1.0.0`.
    - **Product app**, also from TryTheFit: `cloudflare.config.ts`, `vite.config.ts`, `next.config.mjs`,
