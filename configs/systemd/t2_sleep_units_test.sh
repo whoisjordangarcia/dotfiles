@@ -63,7 +63,10 @@ fi
 
 # Every module the units name must be known to *some* installed kernel,
 # otherwise it's a typo rather than a deliberate cross-kernel fallback.
+# apple_bce is that fallback: linux-t2 >= 7.1 replaced it with t2bce_*, so once the
+# last older kernel is removed nothing provides it (the bridge check above covers it).
 for m in $(grep -hoE '(rmmod -f|modprobe(  *-r)?) [a-z0-9_]+' "$SUSPEND" "$RESUME" | awk '{print $NF}' | sort -u); do
+	[ "$m" = apple_bce ] && continue
 	found=1
 	for k in /lib/modules/*/; do
 		[ -f "$k/modules.dep" ] || continue
