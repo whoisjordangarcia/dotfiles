@@ -58,15 +58,21 @@ _nest_logo_intro() {
   }
 }
 
+# Phone-width pane (e.g. Rex on an iPhone): drop the logo and the full
+# fastfetch, whose CPU/GPU lines are too long and would wrap.
+_ff_narrow() { (( ${COLUMNS:-80} < 60 )) }
+
 # Minimal fastfetch greeting: the Nest logo in work mode, the small OS logo otherwise.
 _ff_mini() {
   # One blank line above; the line below comes from starship's add_newline.
   print ""
+  local -a _logo=()
+  _ff_narrow && _logo=(--logo-type none)
   if [[ -f ~/.zshrc-work-mode ]]; then
-    _nest_logo_intro
-    fastfetch --config ~/.config/fastfetch/config-nest.jsonc
+    _ff_narrow || _nest_logo_intro
+    fastfetch --config ~/.config/fastfetch/config-nest.jsonc $_logo
   else
-    fastfetch --config ~/.config/fastfetch/config-minimal.jsonc
+    fastfetch --config ~/.config/fastfetch/config-minimal.jsonc $_logo
   fi
 }
 
@@ -77,7 +83,7 @@ if command -v fastfetch &>/dev/null; then
   else
     _today=$(date '+%Y%m%d')
     _sentinel="${TMPDIR:-/tmp}/.fastfetch-${USER}-${_today}"
-    if [[ ! -f "$_sentinel" ]]; then
+    if [[ ! -f "$_sentinel" ]] && ! _ff_narrow; then
       if [[ -f ~/.zshrc-work-mode ]]; then
         print ""
         _nest_logo_intro

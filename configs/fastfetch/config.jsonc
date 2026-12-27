@@ -74,7 +74,19 @@
     {
       "type": "cpu",
       "key": " 󰻠 ",
+      "keyColor": "red",
+      "temp": true
+    },
+    {
+      "type": "cpuusage",
+      "key": " 󰓅 CPU%",
       "keyColor": "red"
+    },
+    {
+      "type": "command",
+      "key": " 󰔏 CORE",
+      "keyColor": "red",
+      "text": "sh ~/.config/fastfetch/stats.sh cores"
     },
     {
       "type": "gpu",
@@ -82,15 +94,39 @@
       "keyColor": "red"
     },
     {
-      "type": "memory",
-      "key": " 󰍛 ",
+      "type": "command",
+      "key": " 󰍛 RAM ",
+      "keyColor": "yellow",
+      "text": "sh ~/.config/fastfetch/stats.sh ram"
+    },
+    {
+      "type": "swap",
+      "key": " 󰾴 SWAP",
       "keyColor": "yellow"
     },
     {
       "type": "disk",
-      "key": " 󰋊 ",
+      "key": " 󰋊 DISK",
       "keyColor": "yellow",
       "folders": "/"
+    },
+    "break",
+    {
+      "type": "battery",
+      "key": " 󰁹 BAT ",
+      "keyColor": "green",
+      "temp": true
+    },
+    {
+      "type": "poweradapter",
+      "key": " 󰚥 AC  ",
+      "keyColor": "green"
+    },
+    {
+      "type": "command",
+      "key": " 󰈐 FAN ",
+      "keyColor": "cyan",
+      "text": "sh ~/.config/fastfetch/stats.sh fans"
     },
     "break",
     {
