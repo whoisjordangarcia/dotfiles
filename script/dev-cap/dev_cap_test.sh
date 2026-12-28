@@ -5,7 +5,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 command -v python3 >/dev/null || exit 77
 PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
 from importlib.machinery import SourceFileLoader
-d = SourceFileLoader("dev_cap", "configs/dev-cap/dev-cap").load_module()
+from importlib.util import module_from_spec, spec_from_loader
+loader = SourceFileLoader("dev_cap", "configs/dev-cap/dev-cap")
+d = module_from_spec(spec_from_loader("dev_cap", loader))
+loader.exec_module(d)
 count = 0
 def check(name, got, want):
     global count
