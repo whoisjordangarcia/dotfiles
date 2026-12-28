@@ -1,0 +1,6 @@
+[Unit]
+Description=All dev servers started by agents
+
+[Slice]
+MemoryMax=5G
+MemorySwapMax=512M

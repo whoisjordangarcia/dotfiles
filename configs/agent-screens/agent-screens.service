@@ -1,0 +1,12 @@
+[Unit]
+Description=Private screens for agent sessions (agent-screens)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/bin/agent-screens daemon
+RuntimeDirectory=agent-screens
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

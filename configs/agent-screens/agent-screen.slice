@@ -1,0 +1,6 @@
+[Unit]
+Description=All agent screens together
+
+[Slice]
+MemoryMax=3G
+MemorySwapMax=512M

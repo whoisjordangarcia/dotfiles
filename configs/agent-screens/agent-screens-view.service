@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch the agent screens in a browser (noVNC, asks for the VNC password)
+
+[Service]
+ExecStart=/usr/bin/websockify --web=/usr/share/novnc --token-plugin=TokenFile --token-source=%h/.config/agent-screens/tokens.cfg 0.0.0.0:6081
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

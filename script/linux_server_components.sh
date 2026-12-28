@@ -18,4 +18,7 @@ component_installation=(
 	fastfetch
 	claude
 	agents
+	# memory caps for dev servers, and a private screen per agent session (skip themselves without systemd --user)
+	dev-cap
+	agent-screens
 )
