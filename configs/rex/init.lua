@@ -160,7 +160,7 @@ for key, dir in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
 end
 
 -- vim-tmux-navigator: ctrl+h/j/k/l move between panes, except when vim/fzf owns
--- the pane, which gets the key itself. ctrl+\ is deliberately left free (zmx).
+-- the pane, which gets the key itself. ctrl+\ is deliberately left free.
 local function in_vim(ctx)
   local p = rex.block.call(terminal, "process", { block_id = ctx.block_id })
   local fg = p and p.foreground

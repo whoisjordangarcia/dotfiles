@@ -162,13 +162,8 @@ section t_fallback_cwd_no_git
 t_session_name_not_rendered() {
   printf "\n\033[0;35m━━━ Session Name (not rendered) ━━━━━━━━━━━━━\033[0m\n"
 
-  # Neither `/rename`'s .session_name nor ZMX_SESSION render anywhere — the
-  # segment was dropped to keep line 2 short.
-  run_zmx() { (unset CLAUDE_EFFORT TMUX; export TERM_PROGRAM=ghostty ZMX_SESSION="$1"; sl_exec "$2") | strip_ansi; }
-
-  out=$(run_zmx "kyoto" "$INPUT_FULL")
-  assert_not_contains "zmx session name is not rendered" "$out" "kyoto"
-
+  # `/rename`'s .session_name renders nowhere — the segment was dropped to keep
+  # line 2 short.
   out=$(run_statusline_plain "$INPUT_SESSION_NAME")
   assert_not_contains "/rename session name is not rendered" "$out" "refactor-auth"
 }

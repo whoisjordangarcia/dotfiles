@@ -324,7 +324,7 @@ Two ways to set up a server, pick by how much you want on it:
 |---|---|---|
 | Run with | `./bin/dot --system linux_server` (auto-detected on Debian/Ubuntu) | `server-init.sh` one-liner below |
 | Shell | zsh + starship, the same modules as the laptops | bash (`bashrc`, `aliases`) |
-| Installs | apt packages, git, zsh, neovim starter, tmux, zmx, fastfetch, Claude + agents | git, curl, vim, neovim, tmux, htop, Claude Code |
+| Installs | apt packages, git, zsh, neovim starter, tmux, fastfetch, Claude + agents | git, curl, vim, neovim, tmux, htop, Claude Code |
 | Use when | a box you work on (the homelab LXCs) | a throwaway or minimal host |
 
 The standalone path is bash-based and **not** part of the `bin/dot` flow:

@@ -16,7 +16,7 @@ Host *
     # Keep connections alive (prevents SSH timeout on idle). 60s probes x 60
     # is an hour of grace: a lid close, a Wi-Fi hop, or a VPN blip no longer
     # kills a long-lived session (the old CountMax 3 gave up after 3 minutes,
-    # which is why ssh inside a persisted zmx pane came back dead).
+    # which is why ssh inside a persisted pane came back dead).
     ServerAliveInterval 60
     ServerAliveCountMax 60
 

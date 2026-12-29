@@ -51,12 +51,6 @@ printf '#!/bin/sh\nexit 1\n' >"$SL_TMP/bin/gh"
 chmod +x "$SL_TMP/bin/gh"
 export PATH="$SL_TMP/bin:$PATH"
 
-# Running the suite from inside a zmx session would prepend "zmx <name>" to
-# line 2 and break every line-2 assertion. Unset here (not per-`env -u` call)
-# so all ~8 bespoke `env` invocations below inherit the clean state; the zmx
-# tests re-inject ZMX_SESSION explicitly.
-unset ZMX_SESSION
-
 passed=0
 failed=0
 errors=""

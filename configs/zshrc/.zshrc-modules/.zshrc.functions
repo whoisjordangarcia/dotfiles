@@ -285,95 +285,6 @@ aiclaude() {
     zsh -c 'unset ${(k)parameters[(I)OP_SESSION*]}; exec claude "$@"' aiclaude "$@"
 }
 
-# zma — fuzzy zmx session picker, adapted from the recipe in the zmx README
-# (https://github.com/neurosnap/zmx). `zmx attach` is an upsert, so:
-#   enter   attach to the highlighted session, or create one named after the
-#           typed query when nothing matches
-#   ctrl-n  create from the query even while a match is highlighted
-#   ctrl-x  kill the highlighted session, then reopen the picker
-#   esc     leave the picker (never creates — deliberate deviation from
-#           upstream, which attaches to the typed query even on abort)
-# While attached, ctrl+\ (zmx's detach key, intercepted client-side like a
-# tmux prefix, so it works even with a TUI running) lands you back in the
-# picker — making it the tmux-style "switch session" key. Same on session
-# exit. Only `zma <name>` direct attaches skip the loop.
-# Supacode's internal supa-<uuid> sessions are hidden; `zma -a` shows them.
-# `zma <name>` skips the picker and attaches/creates directly.
-zma() {
-  if ! command -v zmx &>/dev/null; then
-    echo "zma: zmx not installed" >&2
-    return 1
-  fi
-  if [[ -n "$1" && "$1" != "-a" ]]; then
-    zmx attach "$1"
-    return
-  fi
-  if ! command -v fzf &>/dev/null; then
-    echo "zma: fzf not installed" >&2
-    return 1
-  fi
-
-  local show_all=""
-  [[ "$1" == "-a" ]] && show_all=1
-
-  local display output rc query key selected session_name
-  while true; do
-    display=$(zmx list 2>/dev/null | _zma_format "$show_all")
-
-    # --nth=1 scopes MATCHING to the session name (field 1); the whole row is
-    # still displayed. Without it fzf fuzzy-matches the entire line — including
-    # `clients:N` and the start_dir — so typing a new name like "notes" matched
-    # every session living in ~/dev/notes and enter attached to one of them
-    # instead of creating. Nearly any plausible new name collides with some
-    # row's path, which made "attach/create" effectively create-proof.
-    # (--nth scopes matching only; the preview's {1} still resolves to field 1.)
-    output=$({ [[ -n "$display" ]] && echo "$display"; } | fzf \
-      --print-query \
-      --nth=1 \
-      --expect=ctrl-n,ctrl-x \
-      --height=95% \
-      --reverse \
-      --prompt="zmx> " \
-      --header="enter: attach/create  ctrl-n: new from query  ctrl-x: kill" \
-      --preview='zmx history {1}' \
-      --preview-window=down:60%:follow)
-    rc=$?
-
-    # --print-query + --expect make fzf emit: query, key pressed, selection.
-    query=$(sed -n '1p' <<<"$output")
-    key=$(sed -n '2p' <<<"$output")
-    selected=$(sed -n '3p' <<<"$output")
-
-    if [[ "$key" == "ctrl-x" ]]; then
-      [[ -n "$selected" ]] && zmx kill "${selected%% *}"
-      continue
-    fi
-
-    if [[ "$key" == "ctrl-n" && -n "$query" ]]; then
-      session_name="$query"
-    elif [[ $rc -eq 0 && -n "$selected" ]]; then
-      session_name="${selected%% *}"
-    elif [[ $rc -ne 130 && -n "$query" ]]; then
-      session_name="$query"
-    else
-      return 130
-    fi
-
-    # Attach returns on detach (ctrl+\) or session exit — fall back into the
-    # picker either way; esc is the way out to a plain shell.
-    zmx attach "$session_name"
-  done
-}
-
-# zmt — make zmx sessions visible to tmux-only clients (each becomes tmux
-# session zmx-<name>). Manual trigger for the same script the
-# com.jordangarcia.zmx-tmux-bridge launchd agent runs on every session
-# create/destroy, so you rarely need this — see the script header for details.
-#   zmt          bridge every zmx session
-#   zmt -a       ...including Supacode's supa-<uuid> sessions
-#   zmt demo     bridge just one
-zmt() { ~/.tmux/scripts/zmx_bridge.sh "$@"; }
-
 # qbt-add — add a magnet link (or .torrent file) to the qBittorrent WebUI at
 # $TORRENT_URL via the REST API. Auth uses TORRENT_URL / TORRENT_USERNAME /
 # TORRENT_PASSWORD (set in .zshrc.sec). Optional second arg sets the save
@@ -449,21 +360,6 @@ qbt-add() {
   fi
 }
 
-# _zma_format — turn `zmx list` key=value lines into aligned picker rows
-# (name, clients, start_dir). Sessions with a cmd= field carry it after
-# start_dir in the same tab-separated remainder, so it's trimmed off. Pass a
-# non-empty arg to include Supacode's supa-* sessions.
-_zma_format() {
-  local show_all="$1" name pid clients created rest dir
-  while IFS=$'\t' read -r name pid clients created rest; do
-    name=${name#*name=}
-    [[ -z "$show_all" && "$name" == supa-* ]] && continue
-    clients=${clients#*clients=}
-    dir=${rest#*start_dir=}
-    dir=${dir%%$'\t'*}
-    printf "%-24s  clients:%-2s  %s\n" "$name" "$clients" "${dir/#$HOME/~}"
-  done | sort
-}
 # nv — play Navidrome straight through mpv (no TUI): fzf album picker → gapless mpv.
 # Creds come from ~/.config/sonic-tui/config.yaml (chmod 600) so there's one
 # credentials file shared with sonic-tui. Optional arg pre-fills the fzf query.

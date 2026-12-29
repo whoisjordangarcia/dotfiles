@@ -13,7 +13,6 @@ component_installation=(
 	rexinbox
 	rex-question
 	terminal-browser
-	zmx/linux
 	starship
 	fastfetch
 	claude

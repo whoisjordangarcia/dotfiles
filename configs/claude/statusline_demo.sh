@@ -41,11 +41,6 @@ set_pr_cache() {
   if [ -n "$ci" ]; then printf '%s' "$ci" >"$dir/${key}_ci"; fi
 }
 
-# Running the demo from inside a zmx session would prepend "zmx <name>" to
-# line 2 of EVERY scenario. Unset here so only the dedicated zmx scenarios
-# (which re-inject it) show the segment.
-unset ZMX_SESSION
-
 # ─── Helper: clear git caches so each demo is fresh ─────────────
 clear_caches() {
   rm -rf /tmp/claude-statusline-git-cache

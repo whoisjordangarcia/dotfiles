@@ -25,7 +25,6 @@ component_installation=(
 	rex
 	rexinbox
 	rex-question
-	zmx/linux
 	bat/linux
 	ghostty/linux
 	fonts/linux
